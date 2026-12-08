@@ -28,26 +28,64 @@ input,select{font:700 16px Nunito,sans-serif;color:var(--ash);background:#0f070a
 label{font-weight:800;font-size:14px;color:var(--dim);display:block;margin:0 0 6px}
 
 /* menu */
-#menu{position:fixed;inset:0;display:flex;align-items:center;padding:max(4vw,16px);background:linear-gradient(90deg,rgba(23,11,16,.92) 0,rgba(23,11,16,.75) 38%,rgba(23,11,16,0) 70%)}
-.card{width:min(440px,100%);display:grid;gap:14px;max-height:100%;overflow-y:auto;padding-right:4px}
-h1{font:400 clamp(52px,8vw,86px)/.9 'Lilita One',sans-serif;margin:0;letter-spacing:.5px;color:var(--ash);text-shadow:0 4px 0 #8f2306,0 0 40px rgba(255,91,20,.6)}
-h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f2306}
-.lede{margin:0;color:var(--dim);font-size:17px;max-width:38ch}
-.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#menu{position:fixed;inset:0;overflow-y:auto;padding:clamp(18px,3vw,40px) clamp(16px,3.5vw,56px) 28px;display:flex;flex-direction:column;gap:14px;
+  background:radial-gradient(120% 70% at 50% 0%,rgba(23,11,16,0) 30%,rgba(23,11,16,.5) 70%),linear-gradient(180deg,rgba(23,11,16,.55) 0,rgba(23,11,16,0) 26%,rgba(23,11,16,0) 42%,rgba(23,11,16,.82) 72%,rgba(23,11,16,.96) 100%)}
+.mhead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.mtop{display:flex;gap:10px}
+.mtop button{background:rgba(23,11,16,.6);backdrop-filter:blur(8px)}
+h1{font:400 clamp(56px,7.5vw,112px)/.86 'Lilita One',sans-serif;margin:0;letter-spacing:1px;color:var(--ash);text-shadow:0 6px 0 #8f2306,0 12px 0 rgba(60,10,4,.6),0 0 60px rgba(255,91,20,.7);animation:float 5s ease-in-out infinite}
+h1 span{display:block;color:var(--ember);font-size:.42em;letter-spacing:3px;text-shadow:0 4px 0 #8f2306,0 0 30px rgba(255,194,61,.5);margin-top:8px}
+@keyframes float{50%{transform:translateY(-6px)}}
+.lede{margin:0;color:var(--ash);font-size:clamp(16px,1.5vw,20px);max-width:46ch;text-shadow:0 2px 8px rgba(0,0,0,.8);font-weight:700}
+.panels{margin-top:auto;display:grid;grid-template-columns:minmax(280px,1fr) minmax(300px,1.05fr) minmax(300px,1fr);gap:clamp(16px,1.8vw,28px);align-items:stretch;max-width:1400px;width:100%;align-self:center}
+.panel{background:linear-gradient(180deg,rgba(40,18,24,.78),rgba(20,9,13,.86));backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);border:1px solid rgba(255,190,150,.22);border-radius:24px;padding:clamp(18px,1.8vw,26px);display:flex;flex-direction:column;gap:18px;box-shadow:0 20px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,220,200,.12);animation:rise .6s cubic-bezier(.2,1.2,.4,1) both}
+.panel.play{animation-delay:.08s}.panel.friends{animation-delay:.16s}
+@keyframes rise{from{opacity:0;transform:translateY(30px)}}
+.panel h2{font:400 28px/1 'Lilita One',sans-serif;margin:0;color:var(--ember);letter-spacing:.5px}
+.stage{position:relative;height:clamp(150px,19vh,230px);border-radius:18px;overflow:hidden;background:radial-gradient(80% 90% at 50% 100%,rgba(255,91,20,.35),rgba(23,11,16,0) 70%),rgba(10,4,6,.5);border:1px solid var(--line)}
+.stage canvas{width:100%;height:100%;display:block;cursor:grab}
+.stage small{position:absolute;right:12px;bottom:8px;font-size:12px;color:var(--dim)}
+#swatches{display:flex;flex-wrap:wrap;gap:9px}
+#swatches button{width:32px;height:32px;min-height:32px;padding:0;border-radius:50%;border:3px solid rgba(0,0,0,.35);transition:transform .15s}
+#swatches button:hover{transform:scale(1.15)}
+#swatches button.on{outline:3px solid var(--ash);outline-offset:2px;transform:scale(1.1)}
+#swatches .sw0{background:conic-gradient(#ff5a5f,#ffd23f,#5fd38d,#3aa0ff,#c77dff,#ff5a5f);font-size:14px;color:#170b10}
+#hats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#hats button{min-height:40px;padding:0 4px;font-size:13px;border-radius:12px}
+#hats button.on{border-color:var(--ember);background:rgba(255,194,61,.16);color:var(--ember)}
+button.go.big{min-height:84px;font-size:30px;font-family:'Lilita One',sans-serif;font-weight:400;letter-spacing:.5px;border-radius:18px;display:grid;place-items:center;align-content:center;gap:4px}
+button.go.big small{font:800 13px Nunito,sans-serif;opacity:.85;letter-spacing:0}
+button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#ffe39a;color:#2a1204;box-shadow:0 6px 0 #8a4a06,0 10px 30px rgba(255,180,40,.35)}
+.mapdesc{margin:-6px 0 0;font-size:14px;color:var(--dim);min-height:2.9em}
+.tog{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;cursor:pointer;margin:0;color:var(--ash);font-size:15px}
+.tog input{position:absolute;opacity:0;width:1px;height:1px}
+.tog>span{width:48px;height:28px;border-radius:20px;background:#3a2228;border:2px solid var(--line);position:relative;transition:background .2s}
+.tog>span:after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--dim);transition:transform .2s,background .2s}
+.tog input:checked+span{background:var(--lava)}
+.tog input:checked+span:after{transform:translateX(20px);background:#fff}
+.tog input:focus-visible+span{outline:3px solid var(--ember);outline-offset:2px}
+.tog small{display:block;color:var(--dim);font-size:13px;font-weight:700}
+.tog.sm{grid-template-columns:auto auto;gap:8px}
+.hostrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center}
+.hostrow button{min-height:56px;font-size:19px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
 .btns{display:grid;gap:10px}
 .note{font-size:13px;color:var(--dim);margin:0}
 .note code{color:var(--ember)}
 .keys{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--dim);margin:0;padding:0;list-style:none}
 .keys b{color:var(--ash);background:#0f070a;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px}
-#loading{font-size:14px;color:var(--ember)}
+.keys.big{display:grid;gap:10px;font-size:15px;color:var(--ash)}
+.keys.big b{font-size:14px;padding:2px 8px}
+#loading{font-size:14px;color:var(--ember);text-align:center}
 .chk{display:flex;align-items:center;gap:8px;margin:0;font-size:15px;color:var(--ash);cursor:pointer}
 .chk input{width:20px;min-height:20px;height:20px;accent-color:var(--lava)}
 .join{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
-.join input{text-transform:uppercase;letter-spacing:2px;font-weight:900}
+.join input{text-transform:uppercase;letter-spacing:4px;font-weight:900;font-size:18px;min-height:52px;text-align:center}
+.join button{min-height:52px;padding:0 26px}
 #status:empty{display:none}#status.bad{color:#ff9a7a}
 .rhead{display:flex;justify-content:space-between;align-items:center;font-weight:900;margin-top:4px}
 .rhead button{min-height:36px;font-size:14px;padding:0 12px}
-#rooms{display:grid;gap:8px}
+#rooms{display:grid;gap:8px;max-height:200px;overflow-y:auto;align-content:start}
 .room{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bas2);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px}
 .room small{display:block;color:var(--dim);font-size:13px}
 .room button{min-height:40px}
@@ -87,7 +125,7 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 
 /* overlays */
 .ov{position:fixed;inset:0;display:grid;place-items:center;background:rgba(15,7,10,.6)}
-.ov .card{background:var(--bas);border:2px solid var(--line);border-radius:18px;padding:22px;width:min(360px,92vw)}
+.ov .card{display:grid;overflow-y:auto;background:var(--bas);border:2px solid var(--line);border-radius:18px;padding:22px;width:min(360px,92vw)}
 .ov h2{font:400 34px 'Lilita One',sans-serif;margin:0}
 
 /* touch */
@@ -115,11 +153,6 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 #resAw{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .aw{background:var(--bas2);border:1px solid var(--line);border-radius:10px;padding:4px 10px;font-size:13px}
 .aw b{color:var(--ember)}
-.look{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}
-#swatches{display:flex;flex-wrap:wrap;gap:6px}
-#swatches button{width:26px;height:26px;min-height:26px;padding:0;border-radius:50%;border:2px solid rgba(0,0,0,.4)}
-#swatches button.on{outline:3px solid var(--ash);outline-offset:1px}
-#swatches .sw0{background:conic-gradient(#ff5a5f,#ffd23f,#5fd38d,#3aa0ff,#c77dff,#ff5a5f);font-size:13px;color:#170b10}
 .settings{display:grid;gap:10px}
 .settings .s{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:10px;align-items:center;font-size:15px}
 .settings input[type=range]{min-height:24px;padding:0;accent-color:var(--lava)}
@@ -131,9 +164,12 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 #bPound{right:120px;bottom:110px;width:56px;height:56px;font-size:12px;padding:0}
 #bEmote{right:16px;top:64px;width:48px;height:48px;font-size:20px}
 
+@media(max-width:1100px){.panels{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.panel.you{grid-row:span 2}}
 @media(max-width:600px){
-  #menu{align-items:flex-end;background:linear-gradient(0deg,rgba(23,11,16,.95) 0,rgba(23,11,16,.85) 60%,rgba(23,11,16,0) 100%)}
-  .keys{display:none}
+  .panels{grid-template-columns:minmax(0,1fr);margin-top:8px}.panel.you{grid-row:auto}
+  #menu{background:linear-gradient(180deg,rgba(23,11,16,.4) 0,rgba(23,11,16,.75) 30%,rgba(23,11,16,.95) 60%)}
+  .mhead{flex-direction:column}.mtop{order:2}
+  .panel.you{order:2}
   #tool{bottom:auto;top:150px;left:16px;transform:none;padding:6px 10px}#tool .tp{display:none}#tool .ic{width:32px;height:32px;font-size:17px}
   #meter{height:34vh;right:10px}
   #feed{top:auto;bottom:180px;right:10px;font-size:12px}
@@ -148,31 +184,51 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 <div id="vig"></div>
 
 <div id="menu">
-  <div class="card">
+  <header class="mhead">
     <h1>Lava Royale<span>the floor is lava</span></h1>
-    <p class="lede">The lava is rising. Climb, dash, dive, ground-pound and shove your friends off. Last one standing wins.</p>
-    <div class="look"><div><label for="nm">Your name</label><input id="nm" maxlength="16" autocomplete="off" spellcheck="false" value="Player"></div><div><label for="hatSel">Hat</label><select id="hatSel"></select></div></div>
-    <div><label>Colour</label><div id="swatches"></div></div>
-    <div class="row">
-      <div><label for="bots">Bots</label><select id="bots"><option>3</option><option>5</option><option selected>7</option><option>9</option><option>11</option></select></div>
-      <div><label for="mapSel">Map</label><select id="mapSel"></select></div>
-    </div>
-    <div class="row"><label class="chk"><input type="checkbox" id="mods" checked> Wild rounds (low gravity, meteors…)</label><button id="bSettings">Settings</button></div>
-    <div class="btns">
-      <button class="go" id="bSolo">Play vs bots</button>
-      <div class="row"><button id="bHost">Host a room</button><label class="chk"><input type="checkbox" id="pubRoom" checked> List publicly</label></div>
-      <div class="join"><input id="code" maxlength="8" placeholder="Room code" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="bJoin">Join</button></div>
+    <div class="mtop"><button id="bHow">How to play</button><button id="bSettings">Settings</button></div>
+  </header>
+  <p class="lede">The lava is rising. Climb, dash, dive, ground-pound and shove your friends off. Last one standing wins.</p>
+  <div class="panels">
+    <section class="panel you">
+      <h2>You</h2>
+      <div class="stage"><canvas id="prev" aria-label="Your character preview"></canvas><small>drag to spin</small></div>
+      <div><label for="nm">Name</label><input id="nm" maxlength="16" autocomplete="off" spellcheck="false" value="Player"></div>
+      <div><label>Colour</label><div id="swatches"></div></div>
+      <div><label>Hat</label><div id="hats"></div></div>
+    </section>
+    <section class="panel play">
+      <h2>Play</h2>
+      <button class="go big" id="bSolo">Play vs bots<small>jump straight in</small></button>
+      <div class="row">
+        <div><label for="bots">Bots</label><select id="bots"><option>3</option><option>5</option><option selected>7</option><option>9</option><option>11</option></select></div>
+        <div><label for="mapSel">Map</label><select id="mapSel"></select></div>
+      </div>
+      <p class="mapdesc" id="mapDesc"></p>
+      <label class="tog"><input type="checkbox" id="mods" checked><span></span><div><b>Wild rounds</b><small>Low gravity, meteor showers, ice age, tool frenzy, turbo</small></div></label>
       <button id="bOnline" hidden disabled>Join this server's arena</button>
-    </div>
-    <p class="note" id="status" role="status"></p>
-    <p class="note" id="onlineNote" hidden></p>
-    <div class="rhead"><span>Public rooms</span><button id="bRefresh">Refresh</button></div>
-    <div id="rooms"></div>
-    <ul class="keys">
-      <li><b>WASD</b> move</li><li><b>Mouse</b> or <b>Q</b>/<b>E</b> look</li><li><b>Space</b> jump</li><li><b>Shift</b>/right-click dash · in the air: dive</li><li><b>C</b> ground-pound</li><li><b>Click</b>/<b>F</b> use tool</li><li><b>1</b>–<b>4</b> emotes</li><li><b>Tab</b> scores</li>
-    </ul>
-    <div id="loading">Loading 3D engine…</div>
+      <p class="note" id="onlineNote" hidden></p>
+    </section>
+    <section class="panel friends">
+      <h2>Play with friends</h2>
+      <div class="hostrow"><button class="go alt" id="bHost">Host a room</button><label class="tog sm"><input type="checkbox" id="pubRoom" checked><span></span><div><b>Public</b></div></label></div>
+      <div class="join"><input id="code" maxlength="8" placeholder="ROOM CODE" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="bJoin">Join</button></div>
+      <p class="note" id="status" role="status"></p>
+      <div class="rhead"><span>Public rooms</span><button id="bRefresh">Refresh</button></div>
+      <div id="rooms"></div>
+    </section>
   </div>
+  <div id="loading">Loading 3D engine…</div>
+</div>
+
+<div id="howOv" class="ov" hidden>
+  <div class="card how"><h2>How to play</h2>
+    <ul class="keys big">
+      <li><b>WASD</b> move</li><li><b>Mouse</b> or <b>Q</b> <b>E</b> look</li><li><b>Space</b> jump (hold = higher)</li><li><b>Shift</b> or right-click: dash. In the air: dive</li>
+      <li><b>C</b> ground-pound</li><li><b>Click</b> or <b>F</b> use tool</li><li><b>1</b>–<b>4</b> emotes</li><li><b>Tab</b> scores · <b>M</b> mute</li>
+    </ul>
+    <p class="note">Dash into people to tackle them. Grab glowing items for tools. When you melt, you're a ghost: click near the living to BOO them off their perch.</p>
+    <button class="go" id="bHowClose">Got it</button></div>
 </div>
 
 <div id="hud" hidden>
