@@ -224,6 +224,7 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
       <p class="note" id="status" role="status"></p>
       <div class="rhead"><span>Public rooms</span><button id="bRefresh">Refresh</button></div>
       <div id="rooms"></div>
+      <p class="note" id="relayNote"></p>
     </section>
   </div>
   <div id="loading">Loading 3D engine…</div>
@@ -266,6 +267,8 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
       <label class="s">Graphics<select data-k="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Balanced</option><option value="low">Fast (old laptops)</option></select></label>
       <label class="s">Music<input type="range" data-k="music" min="0" max="1" step="0.05"></label>
       <label class="s">Sound effects<input type="range" data-k="sfx" min="0" max="1" step="0.05"></label>
+      <label class="s">Connection<select data-k="net"><option value="auto">Auto</option><option value="relay">Relay (school Wi-Fi)</option><option value="direct">Direct only</option></select></label>
+      <label class="s">Relay server<input type="url" data-k="server" placeholder="https://your-lava-server.onrender.com" spellcheck="false" autocomplete="off"></label>
     </div>
     <button id="bQuit">Main menu</button></div>
 </div>
@@ -280,6 +283,8 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
       <label class="s">Graphics<select data-k="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Balanced</option><option value="low">Fast (old laptops)</option></select></label>
       <label class="s">Music<input type="range" data-k="music" min="0" max="1" step="0.05"></label>
       <label class="s">Sound effects<input type="range" data-k="sfx" min="0" max="1" step="0.05"></label>
+      <label class="s">Connection<select data-k="net"><option value="auto">Auto</option><option value="relay">Relay (school Wi-Fi)</option><option value="direct">Direct only</option></select></label>
+      <label class="s">Relay server<input type="url" data-k="server" placeholder="https://your-lava-server.onrender.com" spellcheck="false" autocomplete="off"></label>
     </div>
     <button class="go" id="bSetClose">Done</button></div>
 </div>
@@ -293,6 +298,7 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
 <script>window.THREE || document.write('<script src="vendor/three.min.js"><\/script>')</script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>window.Peer || document.write('<script src="vendor/peerjs.min.js"><\/script>')</script>
+<script src="config.js"></script>
 <script src="sim.js"></script>
 <script src="game.js"></script>
 </body>

@@ -1,0 +1,11 @@
+# One-click deploy on Render (free plan): Dashboard → New → Blueprint → pick this repository.
+# It serves the game, the always-on arena (/ws) and the room relay (/relay) over HTTPS.
+services:
+  - type: web
+    name: lava-royale
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/ping
+    autoDeploy: true

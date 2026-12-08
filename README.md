@@ -9,11 +9,39 @@ A 3D "floor is lava" battle royale. Lava rises from below while everyone climbs 
 
 ## How multiplayer works
 
-Rooms are peer-to-peer. The host's browser runs the arena, and other players connect straight to it over WebRTC. [PeerJS](https://peerjs.com)'s free public service only introduces players to each other, so there is no game server to run or pay for. Things to know:
+Rooms are peer-to-peer. The host's browser runs the arena, and other players connect straight to it over WebRTC. [PeerJS](https://peerjs.com)'s free public service only introduces players to each other. Things to know:
 
 - If the host leaves, the room ends. Keep the host tab open (it keeps running in a background tab).
-- Players on a few strict networks (some offices and schools) can't connect directly. There's no relay server, so they won't be able to join.
 - Rooms ticked "List publicly" use codes `PUB1`–`PUB16`. Private rooms get a random 5-letter code.
+
+### Networks that block direct connections (school, office, campus Wi-Fi)
+
+Many managed networks block WebRTC (the UDP traffic peer-to-peer play uses) and sometimes the matchmaking service too. For those, the game has a **relay fallback**: a small Node server (`server.js`) forwards room traffic over a normal secure WebSocket on port 443, the same as any website. The host's browser still runs the game; the server only passes messages along.
+
+What happens automatically once a relay server is set:
+
+1. **Hosting** opens the room both ways at once under the same code: directly (if PeerJS works) and on the relay.
+2. **Joining** tries a direct connection first. If it hasn't connected within 8 seconds, or the network refuses it outright, the game switches to the relay with a "switching to the relay" banner.
+3. **Public rooms** hosted through the relay appear in everyone's room list.
+4. **Invite links** include the relay address, so friends who open them get it without any setup.
+
+Settings → **Connection** can force *Relay (school Wi-Fi)* (handy at school, where direct attempts just waste a few seconds) or *Direct only*.
+
+The relay rate-limits messages, caps room sizes and only forwards data between a host and the players in their room.
+
+#### Setting up the relay (free, about 5 minutes)
+
+1. Sign in at [render.com](https://render.com) with GitHub, then **New → Blueprint** and pick this repository. `render.yaml` sets everything up (free plan).
+2. When it's live you get an address like `https://lava-royale.onrender.com`. Opening it plays the whole game from that server too, including the always-on arena.
+3. To make the GitHub Pages site use it, put the address in `docs/config.js`:
+   ```js
+   window.LAVA_SERVER = 'https://lava-royale.onrender.com';
+   ```
+   Or, without editing code, paste it into Settings → **Relay server**, or share links with `?server=https://lava-royale.onrender.com`.
+
+On Render's free plan the server goes to sleep after about 15 minutes with no visitors and takes up to a minute to wake. The menu shows "Waking up the relay server…" while that happens. Any Node host with WebSocket support works (Railway, Fly.io, a school or lab machine): run `npm ci --omit=dev && npm start`.
+
+Testing it without a restrictive network: set Settings → Connection to *Relay (school Wi-Fi)* on both computers, then host and join as usual.
 
 ## Self-hosting (optional)
 
@@ -24,7 +52,7 @@ npm install
 npm start
 ```
 
-Open http://localhost:3000. This serves the game and also runs one always-on arena that anyone visiting your server can join with **Join this server's arena**. It also works offline on a LAN, because it serves its own copies of three.js and PeerJS.
+Open http://localhost:3000. This serves the game, runs the room relay at `/relay`, and runs one always-on arena (`/ws`) that anyone visiting your server can join with **Join this server's arena**. Copies of three.js and PeerJS are bundled in `docs/vendor/` in case a network blocks the CDNs.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -86,4 +114,4 @@ Spiral Spire, Sky Islands, Scaffold City, Cube Cloud, Pillar Peak and Sky Rings,
 
 - `docs/sim.js`: the whole game simulation: physics, tools, lava, rounds and bot AI. Bots pathfind over a jump graph of the map. The same file runs in the browser (solo) and on the server (online).
 - `docs/game.js`: Three.js rendering, effects, sound and input; room hosting, joining and the public room list; and the online client, which predicts your own movement locally and smooths other players.
-- `server.js` (optional): static file server plus an always-on WebSocket arena. It simulates at 60 Hz and sends snapshots at 20 Hz.
+- `server.js` (optional): static file server, the room relay for blocked networks, and an always-on WebSocket arena (60 Hz simulation, 20 Hz snapshots).

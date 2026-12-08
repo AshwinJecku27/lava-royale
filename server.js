@@ -1,4 +1,6 @@
-// Lava Royale — multiplayer server. Serves the game and runs one authoritative arena over WebSockets.
+// Lava Royale — multiplayer server. Serves the game, runs one always-on arena over WebSockets (/ws), and relays
+// room traffic (/relay) for players whose network blocks direct peer-to-peer connections. Everything goes over the
+// same HTTP(S) port, so it works anywhere ordinary websites do.
 // Usage: npm install && npm start   (PORT and BOTS environment variables are optional)
 'use strict';
 const http = require('http');
@@ -19,15 +21,8 @@ const clients = new Set();
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
   if (url === '/api/ping') {
-    res.writeHead(200, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify({ lava: true, humans: sim.players.filter(p => !p.bot).length }));
-  }
-  const vendor = { '/vendor/three.min.js': 'node_modules/three/build/three.min.js', '/vendor/peerjs.min.js': 'node_modules/peerjs/dist/peerjs.min.js' }[url];
-  if (vendor) {   // offline fallbacks when a CDN is unreachable
-    return fs.readFile(path.join(__dirname, vendor), (err, data) => {
-      if (err) { res.writeHead(404); return res.end(); }
-      res.writeHead(200, { 'content-type': TYPES['.js'] }); res.end(data);
-    });
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify({ lava: true, relay: true, humans: sim.players.filter(p => !p.bot).length, rooms: rooms.size }));
   }
   const file = path.normalize(path.join(PUB, url === '/' ? 'index.html' : url));
   if (!file.startsWith(PUB)) { res.writeHead(403); return res.end(); }
@@ -38,7 +33,14 @@ const server = http.createServer((req, res) => {
   });
 });
 
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+const rss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
+server.on('upgrade', (req, sock, head) => {
+  const url = (req.url || '').split('?')[0];
+  const target = url === '/ws' ? wss : url === '/relay' ? rss : null;
+  if (!target) return sock.destroy();
+  target.handleUpgrade(req, sock, head, ws => target.emit('connection', ws, req));
+});
 const send = (ws, o) => { if (ws.readyState === 1) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const roundMsg = () => JSON.stringify({ type: 'round', map: sim.mapIdx, top: sim.top, mod: sim.mod, blocks: sim.blocks.filter(b => !b.dead).map(Lava.blockData) });
 const num = (v, lo, hi) => { v = +v; return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0; };
@@ -72,6 +74,71 @@ wss.on('connection', ws => {
     if (ws.player) { sim.removePlayer(ws.player.id); console.log(`- ${ws.player.name} left (${clients.size} connected)`); }
   });
 });
+
+// ---------- relay rooms ----------
+// The host's browser still runs the game; this only forwards messages. Framing keeps the server from parsing game data:
+//   control messages are '!' + JSON
+//   host -> server: 'cid,cid,...|payload'  (payload delivered verbatim to those clients)
+//   server -> host: 'cid|payload'          (a client's message, tagged with who sent it)
+const rooms = new Map();                 // code -> { host, clients: Map(cid -> ws), info, pub }
+const MAX_ROOMS = 300, ROOM_CLIENTS = 16, MSG_PER_SEC = 400;
+let nextCid = 1;
+const ctl = (ws, o) => { if (ws.readyState === 1) ws.send('!' + JSON.stringify(o)); };
+const okCode = c => typeof c === 'string' && /^[A-Z0-9]{3,8}$/.test(c);
+rss.on('connection', ws => {
+  ws.role = null; ws.room = null; ws.cid = 0; ws.budget = MSG_PER_SEC; ws.alive = true;
+  ws.on('pong', () => { ws.alive = true; });
+  ws.on('message', (raw, isBin) => {
+    if (--ws.budget < 0) return;                          // crude flood guard
+    const str = isBin ? raw.toString() : String(raw);
+    if (str[0] === '!') {
+      let m; try { m = JSON.parse(str.slice(1)); } catch (e) { return; }
+      if (m.type === 'host' && !ws.role) {
+        const code = String(m.code || '').toUpperCase();
+        if (!okCode(code)) return ctl(ws, { type: 'error', why: 'bad-code' });
+        if (rooms.has(code)) return ctl(ws, { type: 'taken' });
+        if (rooms.size >= MAX_ROOMS) return ctl(ws, { type: 'error', why: 'full' });
+        ws.role = 'host'; ws.room = { code, host: ws, clients: new Map(), info: null, pub: !!m.pub };
+        rooms.set(code, ws.room); ctl(ws, { type: 'hosted', code });
+        console.log(`relay: room ${code} opened (${rooms.size} rooms)`);
+      } else if (m.type === 'join' && !ws.role) {
+        const r = rooms.get(String(m.code || '').toUpperCase());
+        if (!r) return ctl(ws, { type: 'nohost' });
+        if (r.clients.size >= ROOM_CLIENTS) return ctl(ws, { type: 'error', why: 'full' });
+        ws.role = 'client'; ws.room = r; ws.cid = nextCid++; r.clients.set(ws.cid, ws);
+        ctl(r.host, { type: 'open', cid: ws.cid }); ctl(ws, { type: 'joined' });
+      } else if (m.type === 'kick' && ws.role === 'host') { const c = ws.room.clients.get(+m.cid); if (c) c.close(); }
+      else if (m.type === 'info' && ws.role === 'host') ws.room.info = m.info && typeof m.info === 'object' ? m.info : null;
+      else if (m.type === 'list') {
+        const list = [...rooms.values()].filter(r => r.pub && r.info).slice(0, 40).map(r => Object.assign({}, r.info, { code: r.code }));
+        ctl(ws, { type: 'list', rooms: list });
+      }
+      return;
+    }
+    if (ws.role === 'client') { const h = ws.room.host; if (h.readyState === 1) h.send(ws.cid + '|' + str); }
+    else if (ws.role === 'host') {
+      const bar = str.indexOf('|'); if (bar < 1) return;
+      const payload = str.slice(bar + 1);
+      for (const id of str.slice(0, bar).split(',')) { const c = ws.room.clients.get(+id); if (c && c.readyState === 1) c.send(payload); }
+    }
+  });
+  ws.on('close', () => {
+    const r = ws.room; if (!r) return;
+    if (ws.role === 'host') {
+      rooms.delete(r.code);
+      for (const c of r.clients.values()) { ctl(c, { type: 'hostgone' }); c.close(); }
+      console.log(`relay: room ${r.code} closed (${rooms.size} rooms)`);
+    } else if (ws.role === 'client') { r.clients.delete(ws.cid); ctl(r.host, { type: 'gone', cid: ws.cid }); }
+  });
+});
+setInterval(() => {                       // refill flood budgets; drop dead sockets (free hosts cut idle connections)
+  for (const ws of rss.clients) {
+    ws.budget = MSG_PER_SEC;
+    if (!ws.alive) { ws.terminate(); continue; }
+    ws.alive = false; try { ws.ping(); } catch (e) { }
+  }
+}, 1000 * 15).unref();
+setInterval(() => { for (const ws of rss.clients) ws.budget = MSG_PER_SEC; }, 1000).unref();
 
 // Fixed 60 Hz simulation, 20 Hz snapshots.
 let pending = [], rosterDirty = true, tick = 0, last = process.hrtime.bigint(), acc = 0;

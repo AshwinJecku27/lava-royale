@@ -15,7 +15,7 @@
   const isTouch = matchMedia('(pointer:coarse)').matches;
 
   // ---------------- settings ----------------
-  const SET = Object.assign({ sens: 1, invert: false, autoCam: true, assist: true, quality: 'auto', music: 0.5, sfx: 0.8, color: '', hat: 'none' },
+  const SET = Object.assign({ sens: 1, invert: false, autoCam: true, assist: true, quality: 'auto', net: 'auto', server: '', music: 0.5, sfx: 0.8, color: '', hat: 'none' },
     (() => { try { return JSON.parse(localStorage.getItem('lavaSettings')) || {}; } catch (e) { return {}; } })());
   if (SET.qv !== 2) { SET.quality = 'auto'; SET.qv = 2; }    // everyone moves to the auto graphics setting once
   const saveSet = () => { try { localStorage.setItem('lavaSettings', JSON.stringify(SET)); } catch (e) { } };
@@ -55,7 +55,7 @@
       if (lava.geometry.parameters.widthSegments !== Q.seg) { lava.geometry.dispose(); lava.geometry = new T.PlaneGeometry(900, 900, Q.seg, Q.seg); }
       scene.traverse(o => { if (o.material && !Array.isArray(o.material)) o.material.needsUpdate = true; });
       for (const k in batches) batches[k].mat.needsUpdate = true;
-      document.querySelectorAll('[data-k=quality] option[value=auto]').forEach(o => o.textContent = `Auto (${{ high: 'High', medium: 'Balanced', low: 'Fast' }[tierName]} now)`);
+      document.querySelectorAll('[data-k=quality] option[value=auto]').forEach(o => o.textContent = `Auto · ${{ high: 'High', medium: 'Balanced', low: 'Fast' }[tierName]}`);
     }
     resize();
   }
@@ -780,7 +780,7 @@
   }
   // ---------------- transports ----------------
   function wsLink() {
-    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    const ws = new WebSocket(wsBase() + '/ws');
     const L = { send: o => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); }, close: () => { try { ws.close(); } catch (e) { } } };
     ws.onopen = () => L.onopen && L.onopen();
     ws.onmessage = e => { try { L.onmsg(JSON.parse(e.data)); } catch (err) { } };
@@ -795,7 +795,7 @@
     return new Promise((res, rej) => {
       if (!window.Peer) return rej({ type: 'no-lib' });
       let p; try { p = id ? new Peer(id, PEER_OPTS) : new Peer(PEER_OPTS); } catch (e) { return rej(e); }
-      const to = setTimeout(() => { rej({ type: 'timeout' }); p.destroy(); }, 12000);
+      const to = setTimeout(() => { rej({ type: 'timeout' }); p.destroy(); }, 9000);
       p.on('open', () => { clearTimeout(to); res(p); });
       p.on('error', e => { clearTimeout(to); rej(e); });
     });
@@ -807,7 +807,7 @@
     const conn = peer.connect(id, { reliable: true, metadata: { name } });
     let done = false;
     const fail = why => { if (done) return; done = true; L.close(); L.onclose && L.onclose(why); };
-    const to = setTimeout(() => !conn.open && fail("Couldn't connect to that room. The host's network may block direct connections."), 15000);
+    const to = setTimeout(() => !conn.open && fail("Couldn't connect to that room: a network is blocking direct connections. Set a relay server in Settings to get around it."), 15000);
     conn.on('open', () => { clearTimeout(to); L.onopen && L.onopen(); });
     conn.on('data', m => L.onmsg && L.onmsg(m));
     conn.on('close', () => fail());
@@ -815,12 +815,158 @@
     peer.on('error', e => { if (e.type === 'peer-unavailable') fail(netErr(e)); });
     return L;
   }
+  // ---------------- relay fallback ----------------
+  // School and office networks often block the direct browser-to-browser (WebRTC) connections rooms normally use.
+  // A deployed copy of server.js can forward room traffic instead, over the same HTTPS port as any website.
+  const QS = new URLSearchParams(location.search);
+  let serverBase = '', serverState = 'none', findT = 0;      // serverState: none | checking | ok | down
+  const normBase = u => { u = String(u || '').trim().replace(/\/+$/, ''); if (!u) return ''; if (!/^https?:\/\//i.test(u)) u = 'https://' + u; try { const x = new URL(u); return x.origin; } catch (e) { return ''; } };
+  function serverCandidates() {
+    const c = [QS.get('server'), SET.server, window.LAVA_SERVER].map(normBase).filter(Boolean);
+    if (/^https?:$/.test(location.protocol) && !location.href.startsWith(SITE)) c.push(location.origin);    // the page itself may be served by server.js
+    return [...new Set(c)];
+  }
+  const wsBase = () => (serverBase || location.origin).replace(/^http/, 'ws');
+  let serverReady = Promise.resolve();
+  function findServer() { serverReady = doFindServer(); return serverReady; }
+  const relayAvail = async () => { if (serverState === 'checking') await serverReady; return canRelay() && SET.net !== 'direct'; };
+  async function doFindServer() {
+    const cands = serverCandidates();
+    serverState = cands.length ? 'checking' : 'none'; showRelayNote();
+    for (const base of cands) {
+      for (let attempt = 0; attempt < 2; attempt++) {     // free hosts can take up to a minute to wake up
+        try {
+          const ac = new AbortController(), to = setTimeout(() => ac.abort(), base === location.origin ? 4000 : 35000);
+          const r = await fetch(base + '/api/ping', { cache: 'no-store', signal: ac.signal }); clearTimeout(to);
+          const j = r.ok ? await r.json() : null;
+          if (j && j.lava) {
+            serverBase = base; serverState = j.relay ? 'ok' : 'old'; showRelayNote();
+            $('bOnline').hidden = false; $('bOnline').disabled = false; $('onlineNote').hidden = false;
+            $('onlineNote').textContent = `Server online · ${j.humans} player${j.humans === 1 ? '' : 's'} in the arena`;
+            return;
+          }
+          break;
+        } catch (e) { if (base === location.origin) break; }
+      }
+    }
+    serverBase = ''; serverState = cands.length ? 'down' : 'none'; showRelayNote();
+  }
+  const canRelay = () => !!serverBase && serverState === 'ok';
+  function showRelayNote() {
+    const el = $('relayNote'); if (!el) return;
+    const host = serverBase ? new URL(serverBase).host : '';
+    el.textContent = serverState === 'ok' ? (SET.net === 'relay' ? `Relay only: all room traffic goes through ${host}` : `Relay ready (${host}): if your network blocks direct connections, rooms switch to it automatically`)
+      : serverState === 'checking' ? 'Waking up the relay server… (free servers can take up to a minute)'
+      : serverState === 'down' ? "Couldn't reach the relay server. Rooms will try direct connections only."
+      : serverState === 'old' ? 'That server is running an old version without the relay.' : 'No relay server set: on networks that block direct connections, add one in Settings.';
+  }
+  const ctlMsg = o => '!' + JSON.stringify(o);
+  // a joiner's link to a room through the relay; same shape as peerLink's
+  function relayLink(code) {
+    const ws = new WebSocket(wsBase() + '/relay');
+    const L = { via: 'relay', send: o => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); }, close: () => { done = true; try { ws.close(); } catch (e) { } } };
+    let opened = false, done = false;
+    const fail = why => { if (done) return; done = true; try { ws.close(); } catch (e) { } L.onclose && L.onclose(why); };
+    const to = setTimeout(() => !opened && fail("Couldn't reach the relay server."), 40000);
+    ws.onopen = () => ws.send(ctlMsg({ type: 'join', code }));
+    ws.onmessage = e => {
+      const d = String(e.data);
+      if (d[0] === '!') {
+        let m; try { m = JSON.parse(d.slice(1)); } catch (err) { return; }
+        if (m.type === 'joined') { opened = true; clearTimeout(to); L.onopen && L.onopen(); }
+        else if (m.type === 'nohost') fail('No room with that code. Check the code, or the host may have left.');
+        else if (m.type === 'hostgone') fail('The host left the room');
+        else if (m.type === 'error') fail(m.why === 'full' ? 'That room is full.' : 'The relay refused the connection.');
+        return;
+      }
+      let m; try { m = JSON.parse(d); } catch (err) { return; }
+      L.onmsg && L.onmsg(m);
+    };
+    ws.onclose = () => { clearTimeout(to); fail(opened ? undefined : "Couldn't reach the relay server."); };
+    return L;
+  }
+  // try a direct connection first; if the network blocks it, quietly switch to the relay
+  function autoLink(code, name) {
+    const L = { send: o => cur && cur.send(o), close: () => { closed = true; clearTimeout(to); if (cur) cur.close(); if (peerP) peerP.then(p => p && p.destroy && !cur && p.destroy()).catch(() => { }); } };
+    let cur = null, closed = false, opened = false, onRelay = false, to = 0, peerP = null;
+    const attach = (link, relay) => {
+      cur = link;
+      link.onopen = () => { if (closed) return; opened = true; clearTimeout(to); L.via = relay ? 'relay' : 'direct'; L.onopen && L.onopen(); };
+      link.onmsg = m => L.onmsg && L.onmsg(m);
+      link.onclose = async why => { if (closed || cur !== link) return; if (!opened && !relay && await relayAvail()) return toRelay(); if (!closed) L.onclose && L.onclose(why); };
+    };
+    const toRelay = () => {
+      if (onRelay || closed) return; onRelay = true; clearTimeout(to);
+      const old = cur; cur = null; if (old) { old.onclose = null; old.close(); }
+      menuStatus(''); banner('Connecting…', 'Direct connection blocked: switching to the relay');
+      attach(relayLink(code), true);
+      to = setTimeout(() => { if (!opened && cur) cur.close(); }, 45000);
+    };
+    if (SET.net === 'relay' && canRelay()) { onRelay = true; attach(relayLink(code), true); return L; }
+    peerP = makePeer().then(peer => {
+      if (closed || onRelay) { peer.destroy(); return null; }
+      attach(peerLink(peer, PREFIX + code.toLowerCase(), name), false); return peer;
+    }, async e => { if (closed || onRelay) return null; if (await relayAvail()) toRelay(); else if (!closed && !opened) L.onclose && L.onclose(netErr(e)); return null; });
+    if (SET.net !== 'direct') to = setTimeout(async () => { if (!opened && !closed && await relayAvail() && !opened) toRelay(); }, 8000);
+    return L;
+  }
+  // the host's side of the relay: each relay client looks like a PeerJS DataConnection to the Host class
+  function relayHost(code, isPublic) {
+    return new Promise((res, rej) => {
+      const ws = new WebSocket(wsBase() + '/relay');
+      const RH = { ws, conns: new Map(), onconn: null, alive: true,
+        sendTo(ids, str) { if (ws.readyState === 1 && ids.length) ws.send(ids.join(',') + '|' + str); },
+        ctl(o) { if (ws.readyState === 1) ws.send(ctlMsg(o)); },
+        close() { this.alive = false; try { ws.close(); } catch (e) { } } };
+      let ok = false;
+      const to = setTimeout(() => { if (!ok) { rej({ type: 'relay-down' }); try { ws.close(); } catch (e) { } } }, 30000);
+      ws.onopen = () => ws.send(ctlMsg({ type: 'host', code, pub: isPublic }));
+      ws.onmessage = e => {
+        const d = String(e.data);
+        if (d[0] === '!') {
+          let m; try { m = JSON.parse(d.slice(1)); } catch (err) { return; }
+          if (m.type === 'hosted') { ok = true; clearTimeout(to); res(RH); }
+          else if (m.type === 'taken') { clearTimeout(to); rej({ type: 'unavailable-id' }); ws.close(); }
+          else if (m.type === 'error') { clearTimeout(to); rej({ type: 'relay-' + m.why }); ws.close(); }
+          else if (m.type === 'open') {
+            const c = { rh: RH, cid: m.cid, open: true, metadata: {}, h: {},
+              on(ev, fn) { (this.h[ev] = this.h[ev] || []).push(fn); },
+              emit(ev, a) { (this.h[ev] || []).forEach(f => f(a)); },
+              send(o) { if (this.open) RH.sendTo([this.cid], JSON.stringify(o)); },
+              close() { if (!this.open) return; this.open = false; RH.ctl({ type: 'kick', cid: this.cid }); this.emit('close'); } };
+            RH.conns.set(m.cid, c); RH.onconn && RH.onconn(c); c.emit('open');
+          } else if (m.type === 'gone') { const c = RH.conns.get(m.cid); if (c) { RH.conns.delete(m.cid); if (c.open) { c.open = false; c.emit('close'); } } }
+          return;
+        }
+        const bar = d.indexOf('|'); if (bar < 1) return;
+        const c = RH.conns.get(+d.slice(0, bar)); if (!c) return;
+        let m; try { m = JSON.parse(d.slice(bar + 1)); } catch (err) { return; }
+        c.emit('data', m);
+      };
+      ws.onclose = () => {
+        clearTimeout(to); if (!ok) return rej({ type: 'relay-down' });
+        for (const c of RH.conns.values()) if (c.open) { c.open = false; c.emit('close'); }
+        RH.conns.clear(); if (RH.alive && RH.ondown) RH.ondown();
+      };
+    });
+  }
   const cleanName = n => String(n || 'Player').replace(/[^\p{L}\p{N} _\-.]/gu, '').trim().slice(0, 16) || 'Player';
   class Host {
-    constructor(sim, peer, code, isPublic, roomName) {
-      Object.assign(this, { sim, peer, code, isPublic, roomName, conns: new Set(), pending: [], rosterDirty: true, tick: 0 });
-      peer.on('connection', c => this.accept(c));
-      peer.on('disconnected', () => { if (host === this) setTimeout(() => { try { peer.reconnect(); } catch (e) { } }, 1500); });
+    constructor(sim, peer, code, isPublic, roomName, rh) {
+      Object.assign(this, { sim, peer, rh, code, isPublic, roomName, conns: new Set(), pending: [], rosterDirty: true, tick: 0 });
+      if (peer) {
+        peer.on('connection', c => this.accept(c));
+        peer.on('disconnected', () => { if (host === this) setTimeout(() => { try { peer.reconnect(); } catch (e) { } }, 1500); });
+      }
+      if (rh) this.attachRelay(rh);
+    }
+    attachRelay(rh) {
+      this.rh = rh;
+      {
+        rh.onconn = c => this.accept(c);
+        rh.ondown = () => { if (host === this) toast('Lost the relay server: friends on blocked networks were disconnected'); };
+        this.infoT = setInterval(() => rh.ctl({ type: 'info', info: this.info() }), 3000); rh.ctl({ type: 'info', info: this.info() });
+      }
     }
     info() { return { type: 'info', name: this.roomName, players: this.sim.players.filter(p => !p.bot).length, max: MAX_HUMANS, map: S.MAPS[this.sim.mapIdx], phase: this.sim.phase }; }
     roundMsg() { return { type: 'round', map: this.sim.mapIdx, top: this.sim.top, mod: this.sim.mod, blocks: this.sim.blocks.filter(b => !b.dead).map(S.blockData) }; }
@@ -849,7 +995,15 @@
       this.conns.delete(c);
       if (c.player) { this.sim.removePlayer(c.player.id); feed(`<b>${esc(c.player.name)}</b> left the room`); }
     }
-    broadcast(o) { for (const c of this.conns) if (c.open) { try { c.send(o); } catch (e) { } } }
+    broadcast(o) {
+      let ids = null;
+      for (const c of this.conns) {
+        if (!c.open) continue;
+        if (c.rh) (ids || (ids = [])).push(c.cid);         // relay clients: serialise once, the server fans it out
+        else { try { c.send(o); } catch (e) { } }
+      }
+      if (ids) this.rh.sendTo(ids, JSON.stringify(o));
+    }
     afterStep(events) {
       for (const e of events) {
         if (e.t === 'round') { this.pending = []; this.broadcast(this.roundMsg()); }
@@ -861,7 +1015,11 @@
       if (this.rosterDirty) { snap.r = this.sim.roster(); this.rosterDirty = false; }
       if (this.conns.size) this.broadcast(snap);
     }
-    close() { for (const c of this.conns) { try { c.close(); } catch (e) { } } try { this.peer.destroy(); } catch (e) { } }
+    close() {
+      clearInterval(this.infoT);
+      for (const c of this.conns) { try { c.close(); } catch (e) { } }
+      try { this.peer && this.peer.destroy(); } catch (e) { } try { this.rh && this.rh.close(); } catch (e) { }
+    }
   }
   function applyInput(i, m) {
     const num = (v, lo, hi) => { v = +v; return Number.isFinite(v) ? clamp(v, lo, hi) : 0; };
@@ -875,28 +1033,36 @@
     Snd.init();
     const name = playerName(), isPublic = $('pubRoom').checked;
     menuStatus('Opening your room…'); setBusy(true);
-    let peer = null, code = '';
-    try {
-      if (isPublic) {
-        for (let n = 1; n <= PUB_SLOTS && !peer; n++) {
-          try { peer = await makePeer(PREFIX + 'pub' + n); code = 'PUB' + n; } catch (e) { if (e.type !== 'unavailable-id') throw e; }
-        }
-        if (!peer) throw { type: 'full-list' };
-      } else {
-        for (let k = 0; k < 4 && !peer; k++) {
-          code = Array.from({ length: 5 }, () => CODE_CH[Math.floor(Math.random() * CODE_CH.length)]).join('');
-          try { peer = await makePeer(PREFIX + code.toLowerCase()); } catch (e) { if (e.type !== 'unavailable-id') throw e; }
-        }
-        if (!peer) throw { type: 'timeout' };
+    let peer = null, rh = null, code = '', lastErr = null;
+    const direct = SET.net !== 'relay' || !canRelay(); let relay = SET.net !== 'direct' && canRelay();
+    // open the room both ways at once (direct and relay) under the same code, so anyone can get in
+    for (let n = 1, k = 0; isPublic ? n <= PUB_SLOTS : k < 4; n++, k++) {
+      code = isPublic ? 'PUB' + n : Array.from({ length: 5 }, () => CODE_CH[Math.floor(Math.random() * CODE_CH.length)]).join('');
+      const [pr, rr] = await Promise.allSettled([direct ? makePeer(PREFIX + code.toLowerCase()) : Promise.reject({ type: 'skip' }), relay ? relayHost(code, isPublic) : Promise.reject({ type: 'skip' })]);
+      peer = pr.status === 'fulfilled' ? pr.value : null; rh = rr.status === 'fulfilled' ? rr.value : null;
+      const taken = (pr.reason && pr.reason.type === 'unavailable-id') || (rr.reason && rr.reason.type === 'unavailable-id');
+      if (taken) { if (peer) peer.destroy(); if (rh) rh.close(); peer = rh = null; continue; }
+      if (peer || rh) break;
+      if (!relay && serverState === 'checking' && SET.net !== 'direct') {      // direct failed and the relay is still waking up: wait for it, then retry
+        menuStatus('Direct connections look blocked. Waking up the relay server…');
+        await serverReady; if (canRelay()) { relay = true; k--; n--; continue; }
       }
-    } catch (e) {
-      setBusy(false); menuStatus(e.type === 'full-list' ? 'All public room slots are busy. Host a private room instead.' : netErr(e), true); return;
+      lastErr = pr.reason && pr.reason.type !== 'skip' ? pr.reason : rr.reason; break;
+    }
+    if (!peer && !rh) {
+      setBusy(false);
+      menuStatus(isPublic && !lastErr ? 'All public room slots are busy. Host a private room instead.' : lastErr && lastErr.type === 'relay-down' ? "Couldn't reach the relay server." : netErr(lastErr), true); return;
     }
     setBusy(false); menuStatus('');
     leaveNet();
     sim = newSim(); world = sim;
     myId = sim.addPlayer(name, false, look()).id; mode = 'host'; acc = 0; hostLast = performance.now();
-    host = new Host(sim, peer, code, isPublic, `${name}'s room`);
+    host = new Host(sim, peer, code, isPublic, `${name}'s room`, rh);
+    if (!peer) toast('Direct connections are blocked here, so your room runs through the relay server');
+    if (!rh && SET.net !== 'direct' && serverState === 'checking') {      // relay still waking up: add it to the room once it answers
+      const h = host;
+      serverReady.then(() => canRelay() && host === h ? relayHost(code, isPublic) : null).then(r => { if (r) { if (host === h) h.attachRelay(r); else r.close(); } }).catch(() => { });
+    }
     setRoomChip(code);
     enterGame();
     banner(`Room ${code}`, 'Share the invite link so friends can join');
@@ -905,12 +1071,9 @@
     Snd.init();
     const code = String(codeIn || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!code) { menuStatus('Type a room code first.', true); $('code').focus(); return; }
-    menuStatus(`Joining room ${code}…`); setBusy(true);
-    let peer;
-    try { peer = await makePeer(); } catch (e) { setBusy(false); menuStatus(netErr(e), true); return; }
-    setBusy(false);
+    menuStatus('');
     leaveNet();
-    const link = peerLink(peer, PREFIX + code.toLowerCase(), playerName());
+    const link = autoLink(code, playerName());
     sim = null; net = new Net(playerName(), link); world = net.state; mode = 'online'; myId = 0;
     rebuildBlocks([]); setRoomChip(code);
     enterGame();
@@ -919,25 +1082,35 @@
   async function browseRooms() {
     const list = $('rooms'); $('bRefresh').disabled = true;
     list.innerHTML = '<p class="note">Looking for public rooms…</p>';
-    let peer;
-    try { peer = await makePeer(); } catch (e) { list.innerHTML = `<p class="note">${esc(netErr(e))}</p>`; $('bRefresh').disabled = false; return; }
+    let peer = null;
+    if (!(SET.net === 'relay' && canRelay())) { try { peer = await makePeer(); } catch (e) { if (!canRelay()) { list.innerHTML = `<p class="note">${esc(netErr(e))}</p>`; $('bRefresh').disabled = false; return; } } }
     const found = new Map();
     const render = final => {
       const rows = [...found.values()].sort((a, b) => b.players - a.players);
       list.innerHTML = rows.length ? rows.map(r => `<div class="room"><div><b>${esc(r.name)}</b><small>${esc(r.map)} · ${r.players | 0}/${r.max | 0} players</small></div><button data-code="${esc(r.code)}"${r.players >= r.max ? ' disabled' : ''}>Join</button></div>`).join('')
         : `<p class="note">${final ? 'No public rooms right now. Host one and invite friends!' : 'Looking for public rooms…'}</p>`;
     };
-    for (let n = 1; n <= PUB_SLOTS; n++) {
+    if (peer) for (let n = 1; n <= PUB_SLOTS; n++) {
       const c = peer.connect(PREFIX + 'pub' + n, { metadata: { probe: true } });
-      c.on('data', m => { if (m && m.type === 'info') { found.set(n, Object.assign(m, { code: 'PUB' + n })); render(false); } try { c.close(); } catch (e) { } });
+      c.on('data', m => { if (m && m.type === 'info') { found.set('PUB' + n, Object.assign(m, { code: 'PUB' + n })); render(false); } try { c.close(); } catch (e) { } });
     }
-    setTimeout(() => { try { peer.destroy(); } catch (e) { } render(true); $('bRefresh').disabled = false; }, 6000);
+    if (canRelay()) {        // rooms reachable through the relay
+      try {
+        const ws = new WebSocket(wsBase() + '/relay');
+        ws.onopen = () => ws.send(ctlMsg({ type: 'list' }));
+        ws.onmessage = e => { try { const m = JSON.parse(String(e.data).slice(1)); if (m.type === 'list') { for (const r of m.rooms) if (r && r.code && !found.has(r.code)) found.set(r.code, r); render(false); } } catch (err) { } ws.close(); };
+      } catch (e) { }
+    }
+    setTimeout(() => { try { peer && peer.destroy(); } catch (e) { } render(true); $('bRefresh').disabled = false; }, 6000);
   }
   function leaveNet() { if (net) { const n = net; net = null; n.close(); } if (host) { const h = host; host = null; h.close(); } setRoomChip(''); }
   function playerName() { const n = ($('nm').value.trim() || 'Player').slice(0, 16); saveName(n); return n; }
   function menuStatus(t, bad) { const el = $('status'); el.textContent = t; el.classList.toggle('bad', !!bad); }
   function setBusy(b) { for (const id of ['bSolo', 'bHost', 'bJoin']) $(id).disabled = b; }
-  function inviteUrl(code) { return (location.href.startsWith('http') ? location.origin + location.pathname : SITE) + '?room=' + encodeURIComponent(code); }
+  function inviteUrl(code) {
+    const extra = serverBase && serverBase !== location.origin && serverBase !== normBase(window.LAVA_SERVER) ? '&server=' + encodeURIComponent(serverBase) : '';    // friends get your relay too
+    return (location.href.startsWith('http') ? location.origin + location.pathname : SITE) + '?room=' + encodeURIComponent(code) + extra;
+  }
   function setRoomChip(code) {
     $('roomChip').hidden = !code;
     if (code) { $('roomCode').textContent = code; $('bCopy').textContent = 'Copy invite link'; }
@@ -1238,10 +1411,13 @@
     const q = s => root.querySelector(s);
     q('[data-k=sens]').value = SET.sens; q('[data-k=invert]').checked = SET.invert; q('[data-k=autoCam]').checked = SET.autoCam; q('[data-k=assist]').checked = SET.assist;
     q('[data-k=quality]').value = SET.quality; q('[data-k=music]').value = SET.music; q('[data-k=sfx]').value = SET.sfx;
+    q('[data-k=net]').value = SET.net || 'auto'; q('[data-k=server]').value = SET.server || '';
     root.addEventListener('input', e => {
       const k = e.target.dataset.k; if (!k) return;
       SET[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'range' ? +e.target.value : e.target.value;
       saveSet(); Snd.applyVol(); if (k === 'quality') applyQuality();
+      if (k === 'server') { clearTimeout(findT); findT = setTimeout(findServer, 700); }
+      if (k === 'net') showRelayNote();
       for (const el of document.querySelectorAll(`[data-k=${k}]`)) if (el !== e.target) { if (el.type === 'checkbox') el.checked = SET[k]; else el.value = SET[k]; }
     });
   }
@@ -1318,10 +1494,7 @@
   Preview.init();
 
   // Online is offered only when this page is served by the game server.
-  fetch('api/ping').then(r => r.ok ? r.json() : null).then(j => {
-    if (j && j.lava) { $('bOnline').hidden = false; $('bOnline').disabled = false; $('onlineNote').hidden = false; $('onlineNote').textContent = `Server online · ${j.humans} player${j.humans === 1 ? '' : 's'} in the arena`; }
-    else throw 0;
-  }).catch(() => { });
+  findServer();
 
   function readInput() {
     let kx = 0, kz = 0;
