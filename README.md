@@ -4,7 +4,7 @@ A 3D "floor is lava" battle royale. Lava rises from below while everyone climbs 
 
 **Play now: https://ashwinjecku27.github.io/lava-royale/** (nothing to install).
 
-- **Solo:** play against bots (3–11).
+- **Solo:** play against bots (3–11). Pick a colour and a hat first.
 - **Rooms:** press **Host a room** to get a room code and an invite link. Friends join by opening the link, typing the code, or picking your room from the **Public rooms** list. Bots fill the empty spots, and up to 12 people can play in one room.
 
 ## How multiplayer works
@@ -35,31 +35,43 @@ Open http://localhost:3000. This serves the game and also runs one always-on are
 
 | | Keyboard / mouse | Touch |
 |---|---|---|
-| Move | WASD / arrows | left thumb stick |
-| Look | mouse (click to lock) | drag on the right side |
-| Jump | Space | Jump button |
-| Use tool | left click / F | Use button |
+| Move | WASD | left thumb stick |
+| Look | mouse (click to lock), or **Q/E** and arrow keys | drag on the right side |
+| Jump | Space (tap for a short hop, hold to go higher) | Jump |
+| Dash / dive | Shift or right-click (in the air it becomes a dive) | Dash |
+| Ground pound | C (in the air) | Pound |
+| Use tool | left click / F | Use |
+| Emotes | 1–4 | ! |
 | Scores / mute | Tab / M | top-right buttons |
 
-When you're out, click to cycle which surviving player you watch.
+Trackpad friendly: **Auto camera** swings the view behind you while you run, and **Aim assist** nudges punches, hammers, blasters, bombs and swaps toward the nearest target. Both are on by default and live in Settings, with sensitivity, invert, graphics and volume.
+
+## Moves
+
+- **Dash** on the ground: a quick burst. Run into someone and you tackle them.
+- **Dive** in the air: a long lunge, once per jump. Great for saving a short jump, or for a flying tackle.
+- **Ground pound**: hang, then slam down. It shoves everyone around you and cracks wood and crumbly blocks you land on.
+- **Ghosts**: when you melt you come back as a ghost. Fly around and click to BOO living players off their perch (6 s cooldown).
 
 ## Tools (glowing pickups)
 
 | Tool | What it does |
 |---|---|
-| Drill (5) | Destroys the block you aim at. Drill the floor out from under someone. |
-| Bomb (3) | Thrown; blasts a hole in the floor and launches nearby players |
+| Drill (5) | Destroys the block you aim at |
+| Bomb (3) | Thrown; blasts a hole and launches nearby players |
 | Hammer (6) | Huge close-range knockback |
 | Blaster (6) | Long-range shockwave that pushes everyone in the line |
-| Builder (6) | Places a block in front of you, or under you mid-air (jump + use to tower up) |
+| Builder (6) | Places a block in front of you, or under you mid-air |
+| Swapper (2) | Trade places with whoever you aim at |
+| Banana (3) | Drop a peel; whoever steps on it slips |
+| Spring (3) | Places a bounce pad |
 | Jump boots | 12 s of higher jumps plus a double jump |
-| Fists | Always available; a small shove |
 
-Block types: **ice** is slippery, **pink** blocks bounce you up, **sandy** blocks crumble shortly after you step on them, and **gold** blocks were placed by a player.
+Blocks: **ice** is slippery, **pink** pads bounce you, **sandy** blocks crumble, **teal** lifts ride up and down, **gold** marks the summit.
 
-## Maps
+## Maps and wild rounds
 
-Spiral Spire, Sky Islands, Scaffold City and Cube Cloud. Each round generates a fresh variation, and the maps rotate between rounds.
+Spiral Spire, Sky Islands, Scaffold City, Cube Cloud, Pillar Peak and Sky Rings. Each round generates a fresh variation. With **Wild rounds** on, about half the rounds get a modifier: Low Gravity, Meteor Shower, Ice Age, Tool Frenzy or Turbo. Every so often the lava surges. Rounds end with a results card (KOs, tackles, best climb) and the winner wears a crown next round.
 
 ## How it's built
 

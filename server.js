@@ -40,7 +40,7 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
 const send = (ws, o) => { if (ws.readyState === 1) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
-const roundMsg = () => JSON.stringify({ type: 'round', map: sim.mapIdx, top: sim.top, blocks: sim.blocks.filter(b => !b.dead).map(b => ({ id: b.id, x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, t: b.t })) });
+const roundMsg = () => JSON.stringify({ type: 'round', map: sim.mapIdx, top: sim.top, mod: sim.mod, blocks: sim.blocks.filter(b => !b.dead).map(Lava.blockData) });
 const num = (v, lo, hi) => { v = +v; return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0; };
 
 wss.on('connection', ws => {
@@ -52,7 +52,8 @@ wss.on('connection', ws => {
       if (sim.players.filter(p => !p.bot).length >= MAX_HUMANS) { send(ws, { type: 'full' }); return ws.close(); }
       const name = String(m.name || 'Player').replace(/[^\p{L}\p{N} _\-.]/gu, '').trim().slice(0, 16) || 'Player';
       if (sim.phase === 'wait') sim.step(1 / 60);          // make sure a map exists
-      ws.player = sim.addPlayer(name, false);
+      const look = m.look && typeof m.look === 'object' ? { color: String(m.look.color || ''), hat: String(m.look.hat || '') } : {};
+      ws.player = sim.addPlayer(name, false, look);
       // swap out a bot so the arena doesn't overflow mid-round
       const bot = sim.players.find(p => p.bot && !p.alive) || null;
       if (bot && sim.players.length > Math.max(BOTS, 2)) sim.removePlayer(bot.id);
@@ -62,7 +63,8 @@ wss.on('connection', ws => {
     } else if (m.type === 'in' && ws.player) {
       const i = ws.player.input;
       i.mx = num(m.mx, -1, 1); i.mz = num(m.mz, -1, 1); i.yaw = num(m.yaw, -1e4, 1e4); i.pitch = num(m.pitch, -1.6, 1.6);
-      i.jump = !!m.jump; i.use = !!m.use;
+      i.jump = !!m.jump; i.use = !!m.use; i.dash = !!m.dash; i.pound = !!m.pound;
+      if (m.emote) i.emote = num(m.emote, 0, 4) | 0;
     } else if (m.type === 'ping') send(ws, { type: 'pong', t: m.t });
   });
   ws.on('close', () => {

@@ -1,4 +1,4 @@
-// Lava Royale — shared game simulation (runs in the browser for solo, on the server for online).
+// Lava Royale — shared game simulation (runs in the browser for solo and room hosts, and on the optional Node server).
 (function (root, factory) {
   const m = factory();
   if (typeof module === 'object' && module.exports) module.exports = m;
@@ -6,17 +6,32 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   const PH = 0.9, PW = 0.4;                 // player half height / half width
-  const GRAV = 28, JUMP = 10.6, SPEED = 7.2, STEP = 0.55;
+  const GRAV = 30, JUMP = 11, SPEED = 7.6, STEP = 0.55;
+  const DASH_V = 18, DIVE_V = 14.5, DASH_T = 0.2, DASH_CD = 0.75, POUND_V = -28;
   const TOOLS = {
-    drill:   { uses: 5, cd: 0.35, name: 'Drill',   tip: 'Destroys the block you aim at' },
-    bomb:    { uses: 3, cd: 0.9,  name: 'Bomb',    tip: 'Throw to blast floors and players' },
-    hammer:  { uses: 6, cd: 0.55, name: 'Hammer',  tip: 'Huge melee knockback' },
+    drill:   { uses: 5, cd: 0.35, name: 'Drill',   tip: 'Deletes the block you aim at' },
+    bomb:    { uses: 3, cd: 0.9,  name: 'Bomb',    tip: 'Throw it to blast floors and people' },
+    hammer:  { uses: 6, cd: 0.55, name: 'Hammer',  tip: 'Huge knockback up close' },
     blaster: { uses: 6, cd: 0.7,  name: 'Blaster', tip: 'Long-range shockwave push' },
-    builder: { uses: 6, cd: 0.3,  name: 'Builder', tip: 'Places a block (mid-air = under you)' },
+    builder: { uses: 6, cd: 0.3,  name: 'Builder', tip: 'Places a block (mid-air: under you)' },
+    swap:    { uses: 2, cd: 1.0,  name: 'Swapper', tip: 'Trade places with whoever you aim at' },
+    banana:  { uses: 3, cd: 0.6,  name: 'Banana',  tip: 'Drop a peel. Anyone who steps on it slips' },
+    spring:  { uses: 3, cd: 0.5,  name: 'Spring',  tip: 'Places a bounce pad' },
   };
-  const ITEMS = ['drill', 'bomb', 'hammer', 'blaster', 'builder', 'boots'];
-  const TOOL_IDX = [null, 'drill', 'bomb', 'hammer', 'blaster', 'builder'];
-  const MAPS = ['Spiral Spire', 'Sky Islands', 'Scaffold City', 'Cube Cloud'];
+  const ITEMS = ['drill', 'bomb', 'hammer', 'blaster', 'builder', 'swap', 'banana', 'spring', 'boots'];
+  const ITEM_W = [0.15, 0.13, 0.13, 0.11, 0.13, 0.07, 0.09, 0.08, 0.11];
+  const TOOL_IDX = [null, 'drill', 'bomb', 'hammer', 'blaster', 'builder', 'swap', 'banana', 'spring'];
+  const MAPS = ['Spiral Spire', 'Sky Islands', 'Scaffold City', 'Cube Cloud', 'Pillar Peak', 'Sky Rings'];
+  const MODS = {
+    none:    { name: 'Classic',        tip: 'Climb. Survive. Shove.' },
+    lowgrav: { name: 'Low Gravity',    tip: 'Floaty jumps, faster lava' },
+    meteors: { name: 'Meteor Shower',  tip: 'Watch the sky!' },
+    ice:     { name: 'Ice Age',        tip: 'Every floor is slippery' },
+    frenzy:  { name: 'Tool Frenzy',    tip: 'Everyone starts armed, items everywhere' },
+    turbo:   { name: 'Turbo',          tip: 'Everything is faster' },
+  };
+  const MOD_KEYS = Object.keys(MODS);
+  const HATS = ['none', 'party', 'top', 'propeller', 'horns', 'chef', 'beanie', 'halo'];
   const COLORS = ['#ff5a5f', '#3aa0ff', '#ffd23f', '#5fd38d', '#c77dff', '#ff8fab', '#4cc9f0', '#f4a261', '#b5e48c', '#f1f1f1', '#9d4edd', '#06d6a0'];
   const BOT_NAMES = ['Ember', 'Cinder', 'Pyro Pete', 'Ashley', 'Blaze', 'Scorch', 'Flint', 'Smokey', 'Sizzle', 'Torchy', 'Coal', 'Magma Max', 'Sparky', 'Fumo'];
 
@@ -57,7 +72,7 @@
       }
       const crownTop = maxTop + 1.4;
       for (let y = 0; y + 4 <= crownTop - 2.2; y += 4) add(0, y + 2, 0, 2.4, 2, 2.4, 'stone');
-      add(0, crownTop - 0.3, 0, 3.6, 0.3, 3.6, 'stone');
+      add(0, crownTop - 0.3, 0, 3.6, 0.3, 3.6, 'gold');
       for (let k = 0; k < 40; k++) {
         const a = r() * 6.283, R = 9.5 + r() * 7.5, s = 0.9 + r() * 0.7;
         add(Math.cos(a) * R, 2 + r() * (H - 2), Math.sin(a) * R, s, 0.3, s, pick());
@@ -73,9 +88,8 @@
           let placed = false;
           for (let tries = 0; tries < 12 && !placed; tries++) {
             const s2 = 1.0 + r() * 1.1, ang = r() * 6.283, d = s + s2 + 0.5 + r() * 1.3, dy = 0.9 + r() * 0.7;
-            let nx = x + Math.cos(ang) * d, nz = z + Math.sin(ang) * d;
-            const rr = Math.hypot(nx, nz); if (rr > 17) continue;
-            if (!clear(nx, y + dy, nz, s2)) continue;
+            const nx = x + Math.cos(ang) * d, nz = z + Math.sin(ang) * d;
+            if (Math.hypot(nx, nz) > 17 || !clear(nx, y + dy, nz, s2)) continue;
             x = nx; z = nz; y += dy; s = s2; placed = true;
           }
           if (!placed) break;
@@ -94,7 +108,7 @@
           const d = dirs[side % 4]; side++;
           add(gx + d[0] * 1.7, y, gz + d[1] * 1.7, 1.0, 0.25, 1.0, pick());
         }
-        add(gx, h + 1.0, gz, 1.9, 0.25, 1.9, 'stone');
+        add(gx, h + 1.0, gz, 1.9, 0.25, 1.9, 'gold');
       }
       for (const gx of pos) for (const gz of pos) {
         const h = H[gx + ',' + gz]; if (!h) continue;
@@ -103,7 +117,7 @@
         for (let y = 9.6; y < Math.min(h, hd || 0) - 2; y += 7 + r() * 3) add(gx, y, gz + 4, 0.6, 0.2, 2.6, 'wood');
       }
       top = 57;
-    } else {                       // Cube Cloud
+    } else if (idx === 3) {        // Cube Cloud
       const occ = new Set(); const key = (i, j, L) => i + ',' + j + ',' + L; const N = 4, LMAX = 35;
       const ok = (i, j, L) => { for (let d = -3; d <= 3; d++) if (d && occ.has(key(i, j, L + d))) return false; return true; };
       for (let w = 0; w < 7; w++) {
@@ -121,8 +135,56 @@
         add(i * 3.2, L * 1.5, j * 3.2, 1.0, 0.5, 1.0, pick());
       }
       top = LMAX * 1.5 + 0.5;
+    } else if (idx === 4) {        // Pillar Peak: columns spiral inward, each one a step higher
+      let th = r() * 6.283, h = 1.3, k = 0, rad = 13.2;
+      while (rad > 3.4 && h < 52) {
+        add(Math.cos(th) * rad, h / 2, Math.sin(th) * rad, 1.2, h / 2, 1.2, k % 9 === 8 ? 'wood' : k % 13 === 12 ? 'ice' : 'stone');
+        top = h; const dt = 2.85 / rad; th += dt; rad -= 3.9 * dt / 6.283; h += 1.0; k++;
+      }
+      add(0, top / 2 + 0.6, 0, 1.8, top / 2 + 0.6, 1.8, 'gold'); top += 1.2;
+      const cols = B.filter(b => b.hy > 0.6 && b.t !== 'ground' && b.t !== 'gold');
+      for (const [frac, dir] of [[0.27, -1], [0.52, 1], [0.76, -1]]) {     // side staircases joining the first lap
+        const c = cols[Math.min(cols.length - 1, Math.round(frac * 6.283 * 13.2 / 2.85))]; if (!c) continue;
+        const H = c.y + c.hy, ca = Math.atan2(c.z, c.x);
+        for (let st = 1; st * 1.0 < H - 0.5; st++) {
+          const a = ca + dir * (st + 0.4) * 2.3 / 16.9, h2 = H - st * 1.0, sx = Math.cos(a) * 16.9, sz = Math.sin(a) * 16.9;
+          if (B.some(b => b.t !== 'ground' && Math.abs(b.x - sx) < b.hx + 1.05 && Math.abs(b.z - sz) < b.hz + 1.05)) break;
+          add(sx, h2 / 2, sz, 0.95, h2 / 2, 0.95, st % 5 === 4 ? 'wood' : 'stone');
+        }
+      }
+      for (let n = 0; n < 30; n++) {          // stepping stones around the outside
+        const a = r() * 6.283, R = 15 + r() * 2.5, sz = 0.9 + r() * 0.5, x = Math.cos(a) * R, z = Math.sin(a) * R;
+        if (B.some(b => b.t !== 'ground' && Math.abs(b.x - x) < b.hx + sz + 0.4 && Math.abs(b.z - z) < b.hz + sz + 0.4)) continue;
+        add(x, 2 + r() * 30, z, sz, 0.3, sz, pick());
+      }
+      for (const g of B) if (g.t === 'ground' && Math.hypot(g.x, g.z) < 14) g.dead = true;
+    } else {                       // Sky Rings: in on one half of the middle ring, out on the other half
+      const radii = [14.5, 11, 7.5], seq = [0, 1, 2, 1];
+      let k = 0, half = r() * 6.283;
+      for (; ; k++) {
+        const y = 1.2 + k * 1.4, si = k % 4;
+        if (y > 50 && si === 2) break;
+        if (si === 0) half += 0.2;
+        const R = radii[seq[si]], n = Math.round(2 * Math.PI * R / 3.0), off = r() * 6.283;
+        for (let j = 0; j < n; j++) {
+          const a = off + j / n * 6.283;
+          if (si === 1 || si === 3) { const sn = Math.sin(a - half); if (Math.abs(sn) < 0.22 || (sn > 0) !== (si === 1)) continue; }
+          if (si === 0 || si === 2 || r() < 0.85 || j % 3 === 0) add(Math.cos(a) * R, y, Math.sin(a) * R, 1.15, 0.3, 1.15, pick());
+        }
+        top = y + 0.3;
+      }
+      for (let j = 0; j < 4; j++) add(Math.cos(j * 1.571 + 0.4) * 4.2, top + 1.1, Math.sin(j * 1.571 + 0.4) * 4.2, 1.0, 0.3, 1.0, 'stone');
+      add(0, top + 2.2, 0, 2.4, 0.3, 2.4, 'gold');
+      top += 2.5;
     }
-    return { blocks: B, top, nextId: id };
+    // moving lifts, placed where their path is clear
+    for (let k = 0, tries = 0; k < 3 && tries < 80; tries++) {
+      const a = r() * 6.283, R = 5 + r() * 13, x = Math.cos(a) * R, z = Math.sin(a) * R, amp = 9 + r() * 7, y0 = 1.3 + r() * Math.max(1, top - amp - 8);
+      const ok = B.every(b => b.t === 'ground' || Math.abs(b.x - x) > b.hx + 1.6 || Math.abs(b.z - z) > b.hz + 1.6 || b.y + b.hy < y0 - 0.8 || b.y - b.hy > y0 + amp + 2.8);
+      if (!ok) continue;
+      const L = add(x, y0, z, 1.1, 0.3, 1.1, 'lift'); L.y0 = L.y; L.amp = R3(amp); L.per = R3(6 + r() * 3); L.ph = R3(r() * 6.283); k++;
+    }
+    return { blocks: B.filter(b => !b.dead), top, nextId: id };
   }
 
   // ---------- geometry helpers ----------
@@ -146,8 +208,12 @@
     for (const b of blocks) { if (b.dead) continue; const t = rayBox(ox, oy, oz, dx, dy, dz, b, bt); if (t >= 0 && t < bt) { bt = t; best = b; } }
     return best ? { b: best, t: bt } : null;
   }
+  function envFor(m) { return { g: m === 'lowgrav' ? 0.62 : 1, sp: m === 'turbo' ? 1.25 : 1, ice: m === 'ice' }; }
+  function blockData(b) { const o = { id: b.id, x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, t: b.t }; if (b.amp) Object.assign(o, { y0: b.y0, amp: b.amp, per: b.per, ph: b.ph }); return o; }
+  function liftY(b, t) { return b.y0 + b.amp * (0.5 - 0.5 * Math.cos(t / b.per * 6.2832 + b.ph)); }
 
-  // ---------- player movement (shared by server sim and client prediction) ----------
+  // ---------- player movement (shared by the simulation and client-side prediction) ----------
+  const ENV0 = { g: 1, sp: 1, ice: false };
   function resolveAxis(p, blocks, axis, g) {
     for (const b of blocks) {
       if (b.dead || !overlap(p, b)) continue;
@@ -162,24 +228,54 @@
       }
     }
   }
-  function movePlayer(p, dt, blocks) {
+  // Moves one player one step. Handles run, coyote time, jump buffer, variable jump height, dash, dive, ground pound and slips.
+  function movePlayer(p, dt, blocks, env) {
+    env = env || ENV0;
     const i = p.input; let mx = +i.mx || 0, mz = +i.mz || 0;
     const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; }
     const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
-    const sp = SPEED * (p.boots > 0 ? 1.15 : 1);
+    const sp = SPEED * env.sp * (p.boots > 0 ? 1.12 : 1);
     const wx = (-sy * mz + cy * mx) * sp, wz = (-cy * mz - sy * mx) * sp;
     const g = p.ground && !p.ground.dead ? p.ground : null;
-    let k = g ? (g.t === 'ice' ? 3.5 : 14) : 8; if (p.kb > 0) k = g ? 2.5 : 0.4;
+    p.ev = 0;                                   // bit flags: 1 jump, 2 dash, 4 dive, 8 pound start, 16 pound land, 32 land
+    p.dashT = (p.dashT || 0) - dt; p.dashCd = (p.dashCd || 0) - dt; p.slipT = (p.slipT || 0) - dt; p.slideT = (p.slideT || 0) - dt;
+    if (g) { p.coy = 0.1; p.airDash = false; } else p.coy = (p.coy || 0) - dt;
+    // acceleration toward the wished velocity
+    let k;
+    if (p.slipT > 0) k = 0.6;
+    else if (p.dashT > 0 || p.pound) k = 0;
+    else if (g) k = (g.t === 'ice' || env.ice) ? 3.5 : p.slideT > 0 ? 3 : (l > 0.05 ? 16 : 22);
+    else k = p.dive ? 1.4 : 9;
+    if (p.kb > 0) k = Math.min(k, g ? 2.5 : 0.5);
     const a = Math.min(1, k * dt); p.vx += (wx - p.vx) * a; p.vz += (wz - p.vz) * a;
-    p.jumped = false;
-    if (i.jump) {
-      if (g) { p.vy = JUMP * (p.boots > 0 ? 1.3 : 1); p.dbl = p.boots > 0; p.jumped = true; }
-      else if (!p.jumpHeld && p.dbl) { p.vy = JUMP * 1.05; p.dbl = false; p.jumped = true; }
+    // dash on the ground, dive in the air
+    const dashPress = i.dash && !p.dashHeld; p.dashHeld = !!i.dash;
+    if (dashPress && p.dashCd <= 0 && p.slipT <= 0 && !p.pound) {
+      let dx = wx, dz = wz, dl = Math.hypot(dx, dz);
+      if (dl < 0.5) { dx = -sy; dz = -cy; dl = 1; }
+      dx /= dl; dz /= dl;
+      if (g || p.coy > 0) { p.vx = dx * DASH_V * env.sp; p.vz = dz * DASH_V * env.sp; p.dashT = DASH_T; p.dashCd = DASH_CD; p.ev |= 2; p.tackled = null; }
+      else if (!p.airDash) { p.vx = dx * DIVE_V * env.sp; p.vz = dz * DIVE_V * env.sp; p.vy = Math.max(p.vy, 5); p.dive = true; p.airDash = true; p.dashT = DASH_T; p.dashCd = DASH_CD; p.ev |= 4; p.tackled = null; }
     }
+    // ground pound
+    const poundPress = i.pound && !p.poundHeld; p.poundHeld = !!i.pound;
+    if (poundPress && !g && !p.pound && p.coy <= 0) { p.pound = true; p.poundHang = 0.12; p.vx *= 0.1; p.vz *= 0.1; p.vy = 0; p.dive = false; p.ev |= 8; }
+    // jumping: buffered presses, coyote time, double jump with boots, short hops when released early
+    const jumpPress = i.jump && !p.jumpHeld;
+    if (jumpPress) p.jbuf = 0.13; else p.jbuf = (p.jbuf || 0) - dt;
+    if ((i.jump || p.jbuf > 0) && (g || p.coy > 0) && !p.pound && p.slipT <= 0) {
+      p.vy = JUMP * (p.boots > 0 ? 1.3 : 1); p.dbl = p.boots > 0; p.coy = 0; p.jbuf = 0; p.cut = false; p.ev |= 1; g && (p.ground = null);
+    } else if (jumpPress && !g && p.dbl && !p.pound) { p.vy = JUMP * 1.05; p.dbl = false; p.cut = false; p.ev |= 1; }
+    if (!i.jump && !p.bot && !p.cut && p.vy > 3 && !p.dive && p.kb <= 0) { p.vy *= 0.5; p.cut = true; }
     p.jumpHeld = !!i.jump;
-    p.vy -= GRAV * dt; if (p.vy < -45) p.vy = -45;
+    // gravity
+    if (p.pound && p.poundHang > 0) { p.poundHang -= dt; p.vy = 0; if (p.poundHang <= 0) p.vy = POUND_V; }
+    else p.vy -= GRAV * env.g * (p.vy < 0 && !p.dive ? 1.15 : 1) * dt;
+    if (p.vy < -45) p.vy = -45;
+    // collide axis by axis
     p.x += p.vx * dt; resolveAxis(p, blocks, 0, g);
     p.z += p.vz * dt; resolveAxis(p, blocks, 2, g);
+    const fall = p.vy;
     p.y += p.vy * dt; p.ground = null; p.bounced = false;
     let land = null, landY = -1e9, ceil = 1e9, hitC = false;
     for (const b of blocks) {
@@ -188,9 +284,11 @@
       else { const c = b.y - b.hy - PH - 1e-4; if (c < ceil) { ceil = c; hitC = true; } }
     }
     if (land) {
-      p.y = landY;
-      p.stand = land;
-      if (land.t === 'bounce') { p.vy = 17; p.bounced = true; }
+      p.y = landY; p.stand = land;
+      if (p.pound) { p.pound = false; p.ev |= 16; p.landBlock = land; }
+      if (p.dive) { p.dive = false; p.slideT = 0.3; }
+      if (fall < -8) p.ev |= 32;
+      if (land.t === 'bounce') { p.vy = 17; p.bounced = true; p.airDash = false; }
       else { p.vy = 0; p.ground = land; }
       if (p.boots > 0) p.dbl = true;
     }
@@ -206,20 +304,20 @@
     if (dh >= -0.3) return gap <= 3.0;
     return gap <= 3.0 + Math.min(-dh, 4) * 0.4;
   }
-  function lowCeil(b, c) { // c hangs over b low enough to block jumping
+  function lowCeil(b, c) {
     const gap = (c.y - c.hy) - (b.y + b.hy);
     if (gap < -0.01 || gap >= 3.4) return 0;
     const ox = Math.min(b.x + b.hx, c.x + c.hx) - Math.max(b.x - b.hx, c.x - c.hx), oz = Math.min(b.z + b.hz, c.z + c.hz) - Math.max(b.z - b.hz, c.z - c.hz);
     return ox > 0 && oz > 0 ? ox * oz : 0;
   }
-  function covered(b, c) { // c sits on b's top so a player can't stand there
+  function covered(b, c) {
     const top = b.y + b.hy, bot = c.y - c.hy;
     return bot >= top - 0.01 && bot < top + 1.8 && Math.abs(c.x - b.x) < c.hx && Math.abs(c.z - b.z) < c.hz && c.hx >= b.hx * 0.7 && c.hz >= b.hz * 0.7;
   }
   function navAdd(nav, b, blocks) {
     const e = []; nav.adj.set(b.id, e);
     for (const c of blocks) {
-      if (c === b || c.dead) continue;
+      if (c === b || c.dead || c.amp) continue;
       if (covered(b, c)) b.cov = true;
       if (covered(c, b)) c.cov = true;
       if (canHop(b, c)) e.push(c);
@@ -228,8 +326,8 @@
   }
   function buildNav(sim) {
     const nav = { adj: new Map() };
-    for (const b of sim.blocks) nav.adj.set(b.id, []);
-    const bl = sim.blocks;
+    const bl = sim.blocks.filter(b => !b.amp);
+    for (const b of bl) nav.adj.set(b.id, []);
     for (let i = 0; i < bl.length; i++) for (let j = 0; j < bl.length; j++) {
       if (i === j) continue; const a = bl[i], b = bl[j];
       if (covered(a, b)) a.cov = true;
@@ -241,7 +339,6 @@
     }
     sim.nav = nav;
   }
-  // Breadth-first search from the bot's block; returns the next block toward the best (highest, nearest) reachable spot.
   function navPlan(sim, p, B, from) {
     const nav = sim.nav; if (!nav || !from) return null;
     const lava = sim.lava, now = sim.time;
@@ -255,8 +352,7 @@
         const s = (a.y + a.hy) - ca * 0.3 + Math.random() * noise;
         if (s > bs) { bs = s; best = a; }
         for (const b of nav.adj.get(a.id) || []) {
-          if (b.dead || b.cov || par.has(b.id) || b.y + b.hy < lava + 0.8 || (B.ban[b.id] || 0) > now) continue;
-          if (b.ct !== undefined) continue;
+          if (b.dead || b.cov || par.has(b.id) || b.y + b.hy < lava + 0.8 || (B.ban[b.id] || 0) > now || b.ct !== undefined) continue;
           par.set(b.id, a); cost.set(b.id, ca + 1 + (b.t === 'crumble' ? 2 : b.t === 'ice' ? 0.6 : b.t === 'bounce' ? 1.5 : 0));
           nq.push(b);
         }
@@ -269,16 +365,23 @@
   }
   function botDecide(sim, p, B) {
     const feet = p.y - PH, lava = sim.lava;
-    B.chase = null; B.att = null; B.mode = '';
-    if (sim.phase === 'play') {
+    B.chase = null; B.att = null; B.mode = ''; B.dash = false; B.pound = false;
+    if (sim.phase === 'play' && sim.roundTime > 8) {
       let best = null, bd = 1e9;
       for (const q of sim.players) { if (q === p || !q.alive) continue; const d = Math.hypot(q.x - p.x, (q.y - p.y) * 1.5, q.z - p.z); if (d < bd) { bd = d; best = q; } }
       const t = p.tool;
-      const range = t === 'hammer' ? 2.7 : t === 'blaster' ? 10 : t === 'bomb' ? 12 : t === 'drill' ? 5.2 : t === 'builder' ? 0 : 2.1;
-      if (best && bd < range && Math.random() < 0.25 + 0.6 * B.skill) {
-        if (!(t === 'drill' && best.ground === p.ground)) B.att = best;
+      const range = { hammer: 2.7, blaster: 10, bomb: 12, drill: 5.2, builder: 0, spring: 0, banana: 5, swap: 0 }[t] ?? 2.1;
+      const aggro = (0.12 + 0.35 * B.skill) * Math.min(1, 0.5 + sim.roundTime / 60);
+      if (best && bd < range && Math.random() < aggro && !(t === 'drill' && best.ground === p.ground)) B.att = best;
+      if (t === 'swap') {     // steal the spot of whoever is highest above us
+        let hi = null; for (const q of sim.players) if (q !== p && q.alive && q.y > p.y + 3 && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < 25 && (!hi || q.y > hi.y)) hi = q;
+        if (hi && Math.random() < aggro) B.att = hi;
       }
-      if (B.att && (!t || t === 'hammer') && Math.abs(best.y - p.y) < 1 && bd < 4 && Math.random() < 0.6) B.chase = best;
+      if (best && (!t || t === 'hammer') && Math.abs(best.y - p.y) < 1 && bd < 5 && Math.random() < 0.3) {
+        B.chase = best;
+        if (bd > 1.6 && bd < 4.5 && Math.random() < 0.12 * B.skill) B.dash = true;
+      }
+      if (best && !p.ground && best.y < p.y - 1.5 && Math.hypot(best.x - p.x, best.z - p.z) < 1.4 && Math.random() < 0.5) B.pound = true;
     }
     if (p.tool === 'builder' && feet - lava < 2.4) { B.mode = 'tower'; return; }
     const g = p.ground && !p.ground.dead ? p.ground : (p.stand && p.stand.t === 'bounce' && !p.stand.dead && p.y - PH < p.stand.y + 6 ? p.stand : null);
@@ -291,26 +394,42 @@
       if (bi) { const blk = sim.blocks.find(b => b.id === bi.bid); if (blk && !blk.dead && (blk === g || (g && canHop(g, blk)))) { B.goal = blk; B.gp = { x: bi.x, z: bi.z }; return; } }
     }
     B.gp = null;
-    if (!g) return false;                // mid-air: keep current plan, retry when landed
+    if (!g) return false;
     const next = navPlan(sim, p, B, g);
     if (next) { if (next !== B.goal) { B.gt = 0; B.sc = 0; } B.goal = next; }
     else {
       B.goal = null;
-      if (p.tool === 'builder') B.mode = 'tower';
+      if (p.tool === 'builder' || p.tool === 'spring') B.mode = 'tower';
       else if (g.t !== 'ground' || Math.random() < 0.5) B.gp = { x: g.x + (Math.random() - 0.5) * g.hx * 1.6, z: g.z + (Math.random() - 0.5) * g.hz * 1.6 };
     }
+  }
+  function botGhost(sim, p, dt) {
+    const B = p.brain || (p.brain = { t: 0, tgt: null }); const inp = p.input;
+    B.t -= dt;
+    if (B.t <= 0 || !B.tgt || !B.tgt.alive) {
+      B.t = 1 + Math.random();
+      const alive = sim.players.filter(q => q.alive); B.tgt = alive[Math.floor(Math.random() * alive.length)] || null;
+    }
+    inp.mx = inp.mz = 0; inp.jump = inp.pound = inp.use = false;
+    if (!B.tgt) return;
+    const dx = B.tgt.x - p.x, dz = B.tgt.z - p.z, d = Math.hypot(dx, dz), dy = B.tgt.y + 1.5 - p.y;
+    inp.yaw = Math.atan2(-dx, -dz); if (d > 1) inp.mz = 1;
+    inp.jump = dy > 0.5; inp.pound = dy < -0.5;
+    inp.use = d < 2.2 && Math.abs(dy) < 2 && Math.random() < 0.01;
   }
   function botThink(sim, p, dt) {
     const B = p.brain || (p.brain = { t: 0, goal: null, gp: null, ban: {}, visit: {}, att: null, chase: null, skill: 0.4 + Math.random() * 0.6, st: 0, sc: 0, gt: 0, mode: '' });
     const inp = p.input; B.t -= dt;
+    inp.dash = false; inp.pound = false;
     if (B.t <= 0) { B.t = 0.22 + Math.random() * 0.25 + (1 - B.skill) * 0.25; if (botDecide(sim, p, B) === false) B.t = 0; }
     const feet = p.y - PH;
     if (B.mode === 'tower') {
       inp.mx = 0; inp.mz = 0; inp.jump = !!p.ground; inp.pitch = -1.2; inp.yaw = p.yaw;
-      inp.use = !p.ground && p.vy < 1.5 && p.tool === 'builder';
-      if (p.tool !== 'builder') B.t = 0;
+      inp.use = !p.ground && p.vy < 1.5 && (p.tool === 'builder' || p.tool === 'spring');
+      if (p.tool !== 'builder' && p.tool !== 'spring') B.t = 0;
       return;
     }
+    if (B.pound) { inp.pound = true; B.pound = false; }
     let tx = null, tz = null, tb = null;
     if (B.chase && B.chase.alive) { tx = B.chase.x; tz = B.chase.z; }
     else if (B.goal && !B.goal.dead) {
@@ -332,6 +451,7 @@
       const dx = ax - p.x, dy = ay - (p.y + 0.6), dz = az - p.z, h = Math.hypot(dx, dz);
       yaw = Math.atan2(-dx, -dz); pitch = Math.atan2(dy, h);
       if (p.tool === 'bomb') pitch += Math.min(0.5, h * 0.03);
+      if (p.tool === 'banana') pitch = -0.6;
       const jit = (1 - B.skill) * 0.3; yaw += (Math.random() - 0.5) * jit; pitch += (Math.random() - 0.5) * jit;
       inp.use = true;
     }
@@ -339,12 +459,13 @@
     let mz = -wx * sy - wz * cy, mx = wx * cy - wz * sy;
     if (dist < 0.6) { mz *= dist / 0.6; mx *= dist / 0.6; }
     inp.mx = mx; inp.mz = mz; inp.yaw = yaw; inp.pitch = pitch;
+    if (B.dash) { inp.dash = true; B.dash = false; }
     let jump = false;
     const g = p.ground && !p.ground.dead ? p.ground : null;
     if (g) {
       if (tb && tb !== g) {
         const top = tb.y + tb.hy, ed = rectDist(p.x, p.z, tb);
-        if (ed < 0.01 && tb.y - tb.hy > feet + 0.2) { B.ban[tb.id] = sim.time + 3; B.goal = null; B.t = 0; } // target is overhead
+        if (ed < 0.01 && tb.y - tb.hy > feet + 0.2) { B.ban[tb.id] = sim.time + 3; B.goal = null; B.t = 0; }
         else if (top - feet > 0.25 && ed < 1.3) jump = true;
         const ax = p.x + wx * 0.55, az = p.z + wz * 0.55;
         if ((Math.abs(ax - g.x) > g.hx || Math.abs(az - g.z) > g.hz) && ed > 0.05 && !(top - feet < -0.3 && ed < 0.5)) jump = true;
@@ -365,21 +486,26 @@
   class Sim {
     constructor(o) {
       o = o || {};
-      this.players = []; this.blocks = []; this.items = []; this.proj = []; this.events = [];
-      this.phase = 'wait'; this.timer = 0; this.lava = -2; this.mapIdx = 0; this.seed = 1;
-      this.time = 0; this.roundTime = 0; this.nid = 1; this.bid = 1; this.itemT = 0;
-      this.botTarget = o.bots == null ? 7 : o.bots; this.mapChoice = o.map == null ? -1 : o.map;
-      this.winner = 0; this.top = 54; this.rounds = 0; this._dirty = false;
+      this.players = []; this.blocks = []; this.items = []; this.proj = []; this.traps = []; this.events = [];
+      this.phase = 'wait'; this.timer = 0; this.lava = -2; this.mapIdx = 0; this.seed = 1; this.mod = 'none';
+      this.time = 0; this.roundTime = 0; this.liftT = 0; this.nid = 1; this.bid = 1; this.itemT = 0; this.meteorT = 0; this.surgeT = 30; this.surge = 0;
+      this.botTarget = o.bots == null ? 7 : o.bots; this.mapChoice = o.map == null ? -1 : o.map; this.modChoice = o.mods === false ? 'none' : 'auto';
+      this.winner = 0; this.lastWinner = 0; this.top = 54; this.rounds = 0; this._dirty = false; this.mapBag = [];
     }
     emit(e) { this.events.push(e); }
-    addPlayer(name, bot) {
+    env() { return envFor(this.mod); }
+    addPlayer(name, bot, look) {
+      look = look || {};
       const used = new Set(this.players.map(p => p.color));
-      const color = COLORS.find(c => !used.has(c)) || COLORS[this.nid % COLORS.length];
-      const p = { id: this.nid++, name: String(name || 'Player').slice(0, 16), color, bot: !!bot, x: 0, y: -100, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
-        alive: false, inRound: false, ground: null, tool: null, uses: 0, cd: 0, boots: 0, dbl: false, jumpHeld: false, kb: 0, lastHit: 0, lastHitT: -99, hitN: 0,
-        kills: 0, wins: 0, input: { mx: 0, mz: 0, yaw: 0, pitch: 0, jump: false, use: false }, brain: null };
+      const color = look.color && COLORS.includes(look.color) && !used.has(look.color) ? look.color : COLORS.find(c => !used.has(c)) || COLORS[this.nid % COLORS.length];
+      const hat = HATS.includes(look.hat) ? look.hat : bot ? HATS[1 + Math.floor(Math.random() * (HATS.length - 2))] : 'none';
+      const p = { id: this.nid++, name: String(name || 'Player').slice(0, 16), color, hat, bot: !!bot, x: 0, y: -100, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
+        alive: false, ghost: false, inRound: false, ground: null, tool: null, uses: 0, cd: 0, boots: 0, dbl: false, jumpHeld: false, kb: 0, lastHit: 0, lastHitT: -99, hitN: 0,
+        kills: 0, wins: 0, place: 0, rs: { ko: 0, tk: 0, bh: 0 }, emoteCd: 0, booCd: 0,
+        input: { mx: 0, mz: 0, yaw: 0, pitch: 0, jump: false, use: false, dash: false, pound: false, emote: 0 }, brain: null };
       this.players.push(p);
       if (this.phase === 'countdown') this.spawn(p, this.players.length - 1);
+      else if (this.phase === 'play') { p.ghost = true; p.x = 0; p.z = 14; p.y = this.lava + 8; p.booCd = 3; }   // late joiners haunt the round until the next one
       this.emit({ t: 'roster' });
       return p;
     }
@@ -388,23 +514,31 @@
       if (i >= 0) { this.players.splice(i, 1); this.emit({ t: 'roster' }); }
     }
     spawn(p, i) {
-      const n = Math.max(this.players.length, 6);
-      for (let k = 0; k < 24; k++) {
-        const a = (i + k * 0.37) / n * Math.PI * 2, R = 12.5 + (k % 3) * 1.5;
-        p.x = Math.cos(a) * R; p.z = Math.sin(a) * R; p.y = 0.5 + PH + 0.01;
-        if (!this.blocks.some(b => overlap(p, b))) break;
+      const tiles = this.blocks.filter(b => b.t === 'ground' && !b.cov && Math.hypot(b.x, b.z) > 8).sort((a, b) => Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x));
+      const n = Math.max(this.players.length, 1);
+      for (let k = 0; k < 30; k++) {
+        const t = tiles.length ? tiles[(Math.floor(i * tiles.length / n) + k * 7) % tiles.length] : { x: 12, z: 0 };
+        p.x = t.x + (Math.random() - 0.5) * 0.6; p.z = t.z + (Math.random() - 0.5) * 0.6; p.y = 0.5 + PH + 0.01;
+        if (!this.blocks.some(b => overlap(p, b)) && !this.players.some(q => q !== p && q.alive && Math.hypot(q.x - p.x, q.z - p.z) < 1)) break;
       }
       p.yaw = Math.atan2(p.x, p.z); p.input.yaw = p.yaw;
-      Object.assign(p, { vx: 0, vy: 0, vz: 0, alive: true, inRound: true, tool: null, uses: 0, boots: 0, kb: 0, lastHit: 0, cd: 0, ground: null, brain: null, dbl: false });
+      Object.assign(p, { vx: 0, vy: 0, vz: 0, alive: true, ghost: false, inRound: true, tool: null, uses: 0, boots: 0, kb: 0, lastHit: 0, cd: 0, ground: null, brain: null,
+        dbl: false, place: 0, dashT: 0, dashCd: 0, dive: false, pound: false, slipT: 0, rs: { ko: 0, tk: 0, bh: 0 } });
+      if (this.mod === 'frenzy') { const t = TOOL_IDX[1 + Math.floor(Math.random() * (TOOL_IDX.length - 1))]; p.tool = t; p.uses = TOOLS[t].uses; }
     }
     startRound() {
       this.rounds++;
-      this.mapIdx = this.mapChoice >= 0 ? this.mapChoice : this.rounds === 1 ? Math.floor(Math.random() * MAPS.length) : (this.mapIdx + 1) % MAPS.length;
+      if (this.mapChoice >= 0) this.mapIdx = this.mapChoice;
+      else {
+        if (!this.mapBag.length) { this.mapBag = MAPS.map((_, i) => i).filter(i => i !== this.mapIdx || this.rounds === 1); for (let i = this.mapBag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.mapBag[i], this.mapBag[j]] = [this.mapBag[j], this.mapBag[i]]; } }
+        this.mapIdx = this.mapBag.pop();
+      }
+      this.mod = this.modChoice === 'none' || this.rounds === 1 || Math.random() < 0.5 ? 'none' : MOD_KEYS[1 + Math.floor(Math.random() * (MOD_KEYS.length - 1))];
       this.seed = (Math.random() * 1e9) | 0;
       const m = genMap(this.mapIdx, this.seed);
       this.blocks = m.blocks; this.bid = m.nextId; this.top = m.top;
-      this.items = []; this.proj = []; this.lava = -3; this.phase = 'countdown'; this.timer = 4;
-      this.roundTime = 0; this.winner = 0; this.itemT = 3;
+      this.items = []; this.proj = []; this.traps = []; this.lava = -4; this.phase = 'countdown'; this.timer = 4.5;
+      this.roundTime = 0; this.liftT = 0; this.winner = 0; this.itemT = 3; this.meteorT = 6; this.surgeT = 28 + Math.random() * 10; this.surge = 0;
       const humans = this.players.filter(p => !p.bot).length;
       const need = Math.max(0, this.botTarget - humans);
       let bots = this.players.filter(p => p.bot);
@@ -416,21 +550,23 @@
       }
       buildNav(this);
       this.players.forEach((p, i) => this.spawn(p, i));
-      const cands = this.blocks.filter(b => b.t !== 'ground' && !b.cov && b.y + b.hy < 24 && b.hx >= 0.6);
-      for (let k = 0; k < 10 && cands.length; k++) this.spawnItem(cands.splice(Math.floor(Math.random() * cands.length), 1)[0]);
-      const gr = this.blocks.filter(b => b.t === 'ground');
-      for (let k = 0; k < 4; k++) this.spawnItem(gr[Math.floor(Math.random() * gr.length)]);
-      this.emit({ t: 'round', map: this.mapIdx, seed: this.seed });
+      const cands = this.blocks.filter(b => b.t !== 'ground' && !b.cov && !b.amp && b.y + b.hy < 24 && b.hx >= 0.6);
+      const nItems = this.mod === 'frenzy' ? 20 : 10;
+      for (let k = 0; k < nItems && cands.length; k++) this.spawnItem(cands.splice(Math.floor(Math.random() * cands.length), 1)[0]);
+      const gr = this.blocks.filter(b => b.t === 'ground' && !b.cov);
+      for (let k = 0; k < 4 && gr.length; k++) this.spawnItem(gr[Math.floor(Math.random() * gr.length)]);
+      this.emit({ t: 'round', map: this.mapIdx, seed: this.seed, mod: this.mod });
       this.emit({ t: 'roster' });
     }
     spawnItem(b) {
+      const max = this.mod === 'frenzy' ? 26 : 14;
       if (!b) {
-        if (this.items.length >= 14) return;
-        const c = this.blocks.filter(q => !q.dead && q.hx >= 0.6 && !q.cov && q.y + q.hy > this.lava + 3 && q.y + q.hy < this.lava + 20 && !this.items.some(i => i.bid === q.id));
+        if (this.items.length >= max) return;
+        const c = this.blocks.filter(q => !q.dead && !q.amp && q.hx >= 0.6 && !q.cov && q.y + q.hy > this.lava + 3 && q.y + q.hy < this.lava + 20 && !this.items.some(i => i.bid === q.id));
         if (!c.length) return; b = c[Math.floor(Math.random() * c.length)];
       }
-      const w = Math.random();
-      const t = w < 0.2 ? 'drill' : w < 0.38 ? 'bomb' : w < 0.56 ? 'hammer' : w < 0.72 ? 'blaster' : w < 0.9 ? 'builder' : 'boots';
+      let w = Math.random(), t = ITEMS[0];
+      for (let k = 0; k < ITEMS.length; k++) { w -= ITEM_W[k]; if (w <= 0) { t = ITEMS[k]; break; } }
       this.items.push({ id: this.nid++, t, x: b.x, y: b.y + b.hy + 0.7, z: b.z, bid: b.id });
     }
     removeBlock(b) {
@@ -438,12 +574,18 @@
       b.dead = true; this._dirty = true;
       this.emit({ t: 'rm', id: b.id });
       for (const p of this.players) if (p.ground === b) p.ground = null;
+      for (const tr of this.traps) if (tr.bid === b.id) tr.dead = true;
     }
-    knock(q, vx, vz, vy, by) {
-      q.vx = vx; q.vz = vz; q.vy = vy; q.ground = null; q.kb = 0.5;
+    addBlock(nb) {
+      nb.id = this.bid++; this.blocks.push(nb);
+      if (this.nav) navAdd(this.nav, nb, this.blocks);
+      this.emit({ t: 'add', b: Object.assign({}, nb) });
+    }
+    knock(q, vx, vz, vy, by, kind) {
+      q.vx = vx; q.vz = vz; q.vy = vy; q.ground = null; q.kb = 0.5; q.dive = false; q.pound = false; q.dashT = 0;
       if (by && by !== q) { q.lastHit = by.id; q.lastHitT = this.time; }
       q.hitN++;
-      this.emit({ t: 'hit', id: q.id, x: R3(q.x), y: R3(q.y), z: R3(q.z) });
+      this.emit({ t: 'hit', id: q.id, by: by ? by.id : 0, k: kind || '', x: R3(q.x), y: R3(q.y), z: R3(q.z) });
     }
     useTool(p) {
       const t = p.tool;
@@ -451,112 +593,239 @@
       const d = { x: -sy * cp, y: Math.sin(p.pitch), z: -cy * cp }, f = { x: -sy, z: -cy };
       const ex = p.x, ey = p.y + 0.6, ez = p.z;
       let ok = true;
-      const melee = (range, cosMin, force, up) => {
+      const melee = (range, cosMin, force, up, kind) => {
         for (const q of this.players) {
           if (q === p || !q.alive) continue;
           const dx = q.x - p.x, dz = q.z - p.z, dist = Math.hypot(dx, dz);
           if (dist < range && Math.abs(q.y - p.y) < 1.8 && (dx * f.x + dz * f.z) / Math.max(dist, 0.01) > cosMin)
-            this.knock(q, dx / Math.max(dist, 0.01) * force, dz / Math.max(dist, 0.01) * force, up, p);
+            this.knock(q, dx / Math.max(dist, 0.01) * force, dz / Math.max(dist, 0.01) * force, up, p, kind);
         }
       };
-      if (!t) { melee(2.3, 0.35, 9, 5); p.cd = 0.45; }
+      const ray = (range, width) => {     // first player along the aim line
+        let best = null, bal = 1e9;
+        for (const q of this.players) {
+          if (q === p || !q.alive) continue;
+          const rx = q.x - ex, ry = q.y - ey, rz = q.z - ez, al = rx * d.x + ry * d.y + rz * d.z;
+          if (al <= 0 || al > range) continue;
+          if (Math.hypot(rx - d.x * al, ry - d.y * al, rz - d.z * al) < width && al < bal) { bal = al; best = q; }
+        }
+        return best;
+      };
+      const place = (hx, hy, type) => {
+        const feet = p.y - PH;
+        const nb = p.ground ? { x: p.x + f.x * 2.3, y: feet + 0.65 + hy, z: p.z + f.z * 2.3 } : { x: p.x, y: feet - hy - 0.01, z: p.z };
+        Object.assign(nb, { x: R3(nb.x), y: R3(nb.y), z: R3(nb.z), hx, hy, hz: hx, t: type });
+        if (nb.y < this.lava || this.players.some(q => q.alive && overlap(q, nb))) return false;
+        this.addBlock(nb); return true;
+      };
+      if (!t) { melee(2.3, 0.35, 7.5, 4.5, 'punch'); p.cd = 0.45; }
       else {
         p.cd = TOOLS[t].cd;
-        if (t === 'hammer') melee(3.0, 0.2, 17, 8);
+        if (t === 'hammer') melee(3.0, 0.2, 17, 8, 'hammer');
         else if (t === 'blaster') {
           for (const q of this.players) {
             if (q === p || !q.alive) continue;
             const rx = q.x - ex, ry = q.y - ey, rz = q.z - ez, al = rx * d.x + ry * d.y + rz * d.z;
             if (al <= 0 || al > 13) continue;
-            if (Math.hypot(rx - d.x * al, ry - d.y * al, rz - d.z * al) < 1.3) this.knock(q, d.x * 15, d.z * 15, 4 + Math.max(0, d.y) * 8, p);
+            if (Math.hypot(rx - d.x * al, ry - d.y * al, rz - d.z * al) < 1.3) this.knock(q, d.x * 12.5, d.z * 12.5, 4 + Math.max(0, d.y) * 7, p, 'blast');
           }
         } else if (t === 'drill') {
           const h = raycast(this.blocks, ex, ey, ez, d.x, d.y, d.z, 5.5);
           if (h) this.removeBlock(h.b); else { ok = false; p.cd = 0.15; }
         } else if (t === 'bomb') {
-          this.proj.push({ id: this.nid++, x: ex + d.x * 0.8, y: ey + d.y * 0.8, z: ez + d.z * 0.8, vx: d.x * 15 + p.vx * 0.3, vy: d.y * 15 + 4, vz: d.z * 15 + p.vz * 0.3, fuse: 2.2, age: 0, owner: p.id });
-        } else if (t === 'builder') {
-          const feet = p.y - PH;
-          const nb = p.ground ? { x: p.x + f.x * 2.3, y: feet + 0.9, z: p.z + f.z * 2.3 } : { x: p.x, y: feet - 0.26, z: p.z };
-          Object.assign(nb, { x: R3(nb.x), y: R3(nb.y), z: R3(nb.z), hx: 1, hy: 0.25, hz: 1, t: 'placed' });
-          if (nb.y < this.lava || this.players.some(q => q.alive && overlap(q, nb))) { ok = false; p.cd = 0.1; }
-          else { nb.id = this.bid++; this.blocks.push(nb); if (this.nav) navAdd(this.nav, nb, this.blocks); this.emit({ t: 'add', b: Object.assign({}, nb) }); }
+          this.proj.push({ id: this.nid++, k: 'bomb', x: ex + d.x * 0.8, y: ey + d.y * 0.8, z: ez + d.z * 0.8, vx: d.x * 15 + p.vx * 0.3, vy: d.y * 15 + 4, vz: d.z * 15 + p.vz * 0.3, fuse: 2.2, age: 0, owner: p.id });
+        } else if (t === 'builder') { if (!place(1, 0.25, 'placed')) { ok = false; p.cd = 0.1; } }
+        else if (t === 'spring') { if (!place(0.9, 0.2, 'bounce')) { ok = false; p.cd = 0.1; } }
+        else if (t === 'swap') {
+          const q = ray(28, 1.6);
+          if (!q) { ok = false; p.cd = 0.2; }
+          else {
+            const a = { x: p.x, y: p.y, z: p.z };
+            Object.assign(p, { x: q.x, y: q.y, z: q.z, vx: 0, vy: 0, vz: 0, ground: null });
+            Object.assign(q, { x: a.x, y: a.y, z: a.z, vx: 0, vy: 0, vz: 0, ground: null, kb: 0.3, lastHit: p.id, lastHitT: this.time });
+            this.emit({ t: 'swap', a: p.id, b: q.id, ax: R3(p.x), ay: R3(p.y), az: R3(p.z), bx: R3(q.x), by: R3(q.y), bz: R3(q.z) });
+          }
+        } else if (t === 'banana') {
+          const feet = p.y - PH, gx = p.x + f.x * 1.2, gz = p.z + f.z * 1.2;
+          const h = raycast(this.blocks, gx, feet + 0.5, gz, 0, -1, 0, 6);
+          if (!h) { ok = false; p.cd = 0.2; }
+          else {
+            const tr = { id: this.nid++, x: R3(gx), y: R3(h.b.y + h.b.hy), z: R3(gz), owner: p.id, bid: h.b.id, age: 0 };
+            this.traps.push(tr); if (this.traps.length > 24) this.traps.shift();
+          }
         }
         if (ok) { p.uses--; if (p.uses <= 0) { p.tool = null; p.uses = 0; } }
       }
       if (ok) this.emit({ t: 'use', id: p.id, tool: t || 'punch', x: R3(ex), y: R3(ey), z: R3(ez), dx: R3(d.x), dy: R3(d.y), dz: R3(d.z) });
     }
-    explode(x, y, z, owner) {
+    explode(x, y, z, owner, radius) {
+      radius = radius || 2.3;
       let n = 0;
       for (const b of this.blocks) {
         if (b.dead || n >= 10) continue;
         const dx = Math.max(0, Math.abs(x - b.x) - b.hx), dy = Math.max(0, Math.abs(y - b.y) - b.hy), dz = Math.max(0, Math.abs(z - b.z) - b.hz);
-        if (Math.hypot(dx, dy, dz) < 2.3) { this.removeBlock(b); n++; }
+        if (Math.hypot(dx, dy, dz) < radius) { this.removeBlock(b); n++; }
       }
       const by = this.players.find(q => q.id === owner);
       for (const q of this.players) {
         if (!q.alive) continue;
         const dx = q.x - x, dz = q.z - z, d = Math.hypot(dx, q.y - y, dz);
-        if (d > 4.5) continue;
-        const s = 1 - d / 4.5, h = Math.hypot(dx, dz) || 1;
-        this.knock(q, dx / h * (8 + 16 * s), dz / h * (8 + 16 * s), 6 + 8 * s, by);
+        if (d > radius * 2) continue;
+        const s = 1 - d / (radius * 2), h = Math.hypot(dx, dz) || 1;
+        this.knock(q, dx / h * (8 + 16 * s), dz / h * (8 + 16 * s), 6 + 8 * s, by, 'boom');
       }
-      this.emit({ t: 'boom', x: R3(x), y: R3(y), z: R3(z) });
+      this.emit({ t: 'boom', x: R3(x), y: R3(y), z: R3(z), r: radius });
     }
     kill(p) {
       p.alive = false; p.tool = null;
       const by = p.lastHit && this.time - p.lastHitT < 8 ? p.lastHit : 0;
       const k = by && this.players.find(q => q.id === by);
-      if (k && k !== p) k.kills++;
+      if (k && k !== p) { k.kills++; k.rs.ko++; }
+      p.place = Math.max(2, this.players.filter(q => q.alive && q.inRound).length + 1);
       this.emit({ t: 'die', id: p.id, by: k ? k.id : 0, x: R3(p.x), y: R3(this.lava), z: R3(p.z) });
+      if (this.phase === 'play' || this.phase === 'countdown') {    // come back as a ghost
+        p.ghost = true; p.y = this.lava + 5; p.vx = p.vy = p.vz = 0; p.booCd = 3; p.brain = null;
+      }
+      this.emit({ t: 'roster' });
+    }
+    updateGhost(p, dt) {
+      const i = p.input, sy = Math.sin(+i.yaw || 0), cy = Math.cos(+i.yaw || 0);
+      p.yaw = +i.yaw || 0; p.pitch = clamp(+i.pitch || 0, -1.5, 1.5);
+      let mx = clamp(+i.mx || 0, -1, 1), mz = clamp(+i.mz || 0, -1, 1);
+      const wx = (-sy * mz + cy * mx) * 9, wz = (-cy * mz - sy * mx) * 9, wy = ((i.jump ? 1 : 0) - (i.pound ? 1 : 0)) * 6;
+      const a = Math.min(1, 6 * dt);
+      p.vx += (wx - p.vx) * a; p.vz += (wz - p.vz) * a; p.vy += (wy - p.vy) * a;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      const r = Math.hypot(p.x, p.z); if (r > 32) { p.x *= 32 / r; p.z *= 32 / r; }
+      p.y = clamp(p.y, this.lava + 1.5, this.top + 15);
+      p.booCd -= dt;
+      if (i.use && p.booCd <= 0 && this.phase === 'play') {
+        p.booCd = 6;
+        for (const q of this.players) {
+          if (!q.alive) continue;
+          const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, q.y - p.y, dz);
+          if (d < 3) { const h = Math.hypot(dx, dz) || 1; this.knock(q, dx / h * 6, dz / h * 6, 4, null, 'boo'); }
+        }
+        this.emit({ t: 'boo', id: p.id, x: R3(p.x), y: R3(p.y), z: R3(p.z) });
+      }
     }
     step(dt) {
       this.time += dt;
       if (this.phase === 'wait') { if (this.players.length || this.botTarget > 0) this.startRound(); return; }
+      const mod = this.mod, env = this.env();
       if (this.phase === 'countdown') { this.timer -= dt; if (this.timer <= 0) { this.phase = 'play'; this.emit({ t: 'go' }); } }
       else if (this.phase === 'play') {
         this.roundTime += dt;
-        this.lava += (0.2 + this.roundTime * 0.0028) * dt;
-        this.itemT -= dt; if (this.itemT <= 0) { this.itemT = 4.5; this.spawnItem(); }
+        const base = (0.2 + this.roundTime * 0.0028) * (mod === 'lowgrav' ? 1.2 : mod === 'turbo' ? 1.35 : 1);
+        this.surgeT -= dt;
+        if (this.surgeT <= 0 && this.surge <= 0) { this.surge = 4; this.surgeT = 32 + Math.random() * 14; this.emit({ t: 'surge' }); }
+        if (this.surge > 0) this.surge -= dt;
+        this.lava += base * (this.surge > 0 ? 3.2 : 1) * dt;
+        this.itemT -= dt; if (this.itemT <= 0) { this.itemT = mod === 'frenzy' ? 1.4 : 4.5; this.spawnItem(); }
+        if (mod === 'meteors') {
+          this.meteorT -= dt;
+          if (this.meteorT <= 0) {
+            this.meteorT = 1.6 + Math.random() * 1.4;
+            const alive = this.players.filter(p => p.alive);
+            const tg = alive[Math.floor(Math.random() * alive.length)];
+            if (tg) {
+              const x = tg.x + (Math.random() - 0.5) * 7, z = tg.z + (Math.random() - 0.5) * 7;
+              const h = raycast(this.blocks, x, this.top + 20, z, 0, -1, 0, 200);
+              const gy = h ? this.top + 20 - h.t : this.lava;
+              this.proj.push({ id: this.nid++, k: 'meteor', x, y: gy + 42, z, vx: 0, vy: -30, vz: 0, fuse: 9, age: 0, owner: 0 });
+              this.emit({ t: 'warn', x: R3(x), y: R3(gy), z: R3(z) });
+            }
+          }
+        }
       } else if (this.phase === 'end') {
         this.timer -= dt; if (this.timer <= 0) { this.startRound(); return; }
       }
-      for (const p of this.players) if (p.alive && p.bot) botThink(this, p, dt);
+      // lifts
+      this.liftT += dt;
+      for (const b of this.blocks) {
+        if (!b.amp || b.dead) continue;
+        const ny = liftY(b, this.liftT), dy = ny - b.y; b.y = ny;
+        for (const p of this.players) if (p.alive && p.ground === b) p.y += dy;
+      }
       for (const p of this.players) {
+        if (p.alive && p.bot) botThink(this, p, dt);
+        else if (p.ghost && p.bot) botGhost(this, p, dt);
+      }
+      for (const p of this.players) {
+        if (p.ghost) { this.updateGhost(p, dt); continue; }
         if (!p.alive) continue;
         const i = p.input;
         p.yaw = +i.yaw || 0; p.pitch = clamp(+i.pitch || 0, -1.5, 1.5);
-        movePlayer(p, dt, this.blocks);
+        movePlayer(p, dt, this.blocks, env);
+        if (p.ev & 1) this.emit({ t: 'jump', id: p.id });
+        if (p.ev & 2) this.emit({ t: 'dash', id: p.id });
+        if (p.ev & 4) this.emit({ t: 'dive', id: p.id });
+        if (p.ev & 8) this.emit({ t: 'poundgo', id: p.id });
+        if (p.ev & 32) this.emit({ t: 'land', id: p.id, x: R3(p.x), y: R3(p.y - PH), z: R3(p.z) });
+        if (p.ev & 16) this.pounded(p);
         if (p.bounced) this.emit({ t: 'bounce', id: p.id });
-        if (p.boots > 0) p.boots -= dt; if (p.kb > 0) p.kb -= dt; p.cd -= dt;
+        if (p.boots > 0) p.boots -= dt; if (p.kb > 0) p.kb -= dt; p.cd -= dt; p.emoteCd -= dt;
         if (p.ground && p.ground.t === 'crumble' && p.ground.ct === undefined) { p.ground.ct = 0.8; this.emit({ t: 'crumble', id: p.ground.id }); }
         if (i.use && p.cd <= 0 && this.phase === 'play') this.useTool(p);
+        if (p.y - PH > p.rs.bh) p.rs.bh = p.y - PH;
       }
-      // players bump each other
+      for (const p of this.players) {   // emotes, for the living and ghosts alike
+        const e = p.input.emote | 0;
+        if (e > 0 && e <= 4 && (p.emoteCd || 0) <= 0 && (p.alive || p.ghost)) { p.emoteCd = 1.2; this.emit({ t: 'emote', id: p.id, e }); }
+        if (!p.bot) p.input.emote = 0;
+      }
+      // tackles from dashes and dives
       const A = this.players.filter(p => p.alive);
+      for (const p of A) {
+        if (!(p.dashT > 0 || p.dive) || this.phase !== 'play') continue;
+        for (const q of A) {
+          if (q === p || (p.tackled && p.tackled.has(q.id))) continue;
+          const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+          if (d > 1.05 || Math.abs(q.y - p.y) > 1.5) continue;
+          const sp = Math.hypot(p.vx, p.vz) || 1, f = p.dive ? 13 : 11;
+          (p.tackled || (p.tackled = new Set())).add(q.id);
+          this.knock(q, p.vx / sp * f, p.vz / sp * f, p.dive ? 7 : 6, p, 'tackle');
+          p.vx *= 0.25; p.vz *= 0.25; p.dashT = 0; p.rs.tk++;
+          this.emit({ t: 'tackle', id: p.id, q: q.id, x: R3((p.x + q.x) / 2), y: R3(q.y), z: R3((p.z + q.z) / 2) });
+        }
+      }
       for (let a = 0; a < A.length; a++) for (let b = a + 1; b < A.length; b++) {
         const p = A[a], q = A[b], dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
         if (d < 0.8 && d > 1e-4 && Math.abs(q.y - p.y) < 1.8) { const s = (0.8 - d) / 2 / d; p.x -= dx * s; p.z -= dz * s; q.x += dx * s; q.z += dz * s; }
       }
+      // traps (banana peels)
+      for (const tr of this.traps) {
+        if (tr.dead) continue; tr.age += dt;
+        if (tr.y < this.lava) { tr.dead = true; continue; }
+        for (const q of A) {
+          if (!q.ground || (q.id === tr.owner && tr.age < 1.5) || Math.abs(q.x - tr.x) > 0.75 || Math.abs(q.z - tr.z) > 0.75 || Math.abs(q.y - PH - tr.y) > 0.4) continue;
+          tr.dead = true;
+          const sp = Math.hypot(q.vx, q.vz), fx = sp > 1 ? q.vx / sp : -Math.sin(q.yaw), fz = sp > 1 ? q.vz / sp : -Math.cos(q.yaw);
+          q.vx = fx * 11; q.vz = fz * 11; q.vy = 6; q.ground = null; q.slipT = 1.1; q.kb = 0.6; q.hitN++;
+          const ow = this.players.find(o => o.id === tr.owner); if (ow && ow !== q) { q.lastHit = ow.id; q.lastHitT = this.time; }
+          this.emit({ t: 'slip', id: q.id, x: R3(tr.x), y: R3(tr.y), z: R3(tr.z) });
+          break;
+        }
+      }
+      this.traps = this.traps.filter(t => !t.dead);
       // projectiles
       for (const pr of this.proj) {
-        pr.age += dt; pr.fuse -= dt; pr.vy -= GRAV * 0.75 * dt;
+        pr.age += dt; pr.fuse -= dt; if (pr.k === 'bomb') pr.vy -= GRAV * 0.75 * env.g * dt;
         pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.z += pr.vz * dt;
         let hit = pr.fuse <= 0;
         if (!hit) for (const b of this.blocks) { if (!b.dead && Math.abs(pr.x - b.x) < b.hx + 0.2 && Math.abs(pr.y - b.y) < b.hy + 0.2 && Math.abs(pr.z - b.z) < b.hz + 0.2) { hit = true; break; } }
         if (!hit) for (const q of this.players) { if (q.alive && (q.id !== pr.owner || pr.age > 0.3) && Math.abs(pr.x - q.x) < 0.7 && Math.abs(pr.y - q.y) < 1.1 && Math.abs(pr.z - q.z) < 0.7) { hit = true; break; } }
-        if (hit) { pr.dead = true; this.explode(pr.x, pr.y, pr.z, pr.owner); }
+        if (hit) { pr.dead = true; this.explode(pr.x, pr.y, pr.z, pr.owner, pr.k === 'meteor' ? 2.1 : 2.3); }
         else if (pr.y < this.lava) { pr.dead = true; this.emit({ t: 'fizz', x: R3(pr.x), y: R3(this.lava), z: R3(pr.z) }); }
       }
       this.proj = this.proj.filter(p => !p.dead);
-      // crumbling blocks
       for (const b of this.blocks) if (b.ct !== undefined && !b.dead) { b.ct -= dt; if (b.ct <= 0) this.removeBlock(b); }
       // items
       for (const it of this.items) {
         const b = this.blocks.find(q => q.id === it.bid);
         if (!b || b.dead || it.y < this.lava) { it.dead = true; continue; }
-        for (const p of this.players) {
-          if (!p.alive || Math.abs(p.x - it.x) > 1.1 || Math.abs(p.z - it.z) > 1.1 || Math.abs(p.y - it.y) > 1.5) continue;
+        for (const p of A) {
+          if (Math.abs(p.x - it.x) > 1.1 || Math.abs(p.z - it.z) > 1.1 || Math.abs(p.y - it.y) > 1.5) continue;
           if (it.t === 'boots') { p.boots = 12; p.dbl = true; } else { p.tool = it.t; p.uses = TOOLS[it.t].uses; }
           it.dead = true; this.emit({ t: 'pick', id: p.id, item: it.t }); break;
         }
@@ -567,25 +836,39 @@
       if (this.phase === 'play') {
         const part = this.players.filter(p => p.inRound), alive = part.filter(p => p.alive);
         if ((part.length > 1 && alive.length <= 1) || alive.length === 0) {
-          this.phase = 'end'; this.timer = 6;
-          const w = alive[0] || null; if (w) w.wins++;
-          this.winner = w ? w.id : 0;
+          this.phase = 'end'; this.timer = 8;
+          const w = alive[0] || null; if (w) { w.wins++; w.place = 1; }
+          this.winner = w ? w.id : 0; this.lastWinner = this.winner;
+          for (const p of this.players) p.ghost = false;
           this.emit({ t: 'end', winner: this.winner }); this.emit({ t: 'roster' });
         }
       }
     }
-    roster() { return this.players.map(p => ({ id: p.id, name: p.name, color: p.color, bot: p.bot, kills: p.kills, wins: p.wins })); }
+    pounded(p) {
+      const b = p.landBlock;
+      for (const q of this.players) {
+        if (q === p || !q.alive) continue;
+        const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+        if (d < 3.2 && Math.abs(q.y - p.y) < 1.6) { const h = d || 1, s = 1 - d / 3.2; this.knock(q, dx / h * (7 + 6 * s), dz / h * (7 + 6 * s), 6 + 3 * s, p, 'pound'); }
+      }
+      if (b && !b.dead && (b.t === 'crumble' || b.t === 'placed' || b.t === 'wood') && b.ct === undefined) { b.ct = b.t === 'wood' ? 0.9 : 0.25; this.emit({ t: 'crumble', id: b.id }); }
+      this.emit({ t: 'pound', id: p.id, x: R3(p.x), y: R3(p.y - PH), z: R3(p.z) });
+    }
+    roster() { return this.players.map(p => ({ id: p.id, name: p.name, color: p.color, hat: p.hat, bot: p.bot, kills: p.kills, wins: p.wins, place: p.place, ko: p.rs.ko, tk: p.rs.tk, bh: Math.round(p.rs.bh) })); }
     snapshot() {
       const r2 = v => Math.round(v * 100) / 100;
       return {
-        phase: this.phase, timer: r2(this.timer), lava: r2(this.lava), map: this.mapIdx, top: this.top, winner: this.winner,
-        p: this.players.map(p => [p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vy), r2(p.vz), r2(p.yaw), r2(p.pitch), p.alive ? 1 : 0,
-          TOOL_IDX.indexOf(p.tool), p.uses, r2(Math.max(0, p.boots)), p.kb > 0 ? 1 : 0, p.hitN, p.ground ? 1 : 0, p.inRound ? 1 : 0]),
+        phase: this.phase, timer: r2(this.timer), lava: r2(this.lava), map: this.mapIdx, top: this.top, winner: this.winner, lw: this.lastWinner, mod: this.mod, surge: this.surge > 0 ? 1 : 0, lt: r2(this.liftT),
+        p: this.players.map(p => [p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vy), r2(p.vz), r2(p.yaw), r2(p.pitch),
+          (p.alive ? 1 : 0) | (p.ground ? 2 : 0) | (p.inRound ? 4 : 0) | (p.kb > 0 ? 8 : 0) | (p.ghost ? 16 : 0) | (p.dashT > 0 ? 32 : 0) | (p.dive ? 64 : 0) | (p.pound ? 128 : 0) | (p.slipT > 0 ? 256 : 0),
+          TOOL_IDX.indexOf(p.tool), p.uses, r2(Math.max(0, p.boots)), p.hitN, r2(Math.max(0, p.dashCd || 0))]),
         i: this.items.map(i => [i.id, ITEMS.indexOf(i.t), r2(i.x), r2(i.y), r2(i.z)]),
-        b: this.proj.map(b => [b.id, r2(b.x), r2(b.y), r2(b.z)]),
+        b: this.proj.map(b => [b.id, r2(b.x), r2(b.y), r2(b.z), b.k === 'meteor' ? 1 : 0]),
+        tr: this.traps.map(t => [t.id, t.x, t.y, t.z]),
+        m: this.blocks.filter(b => b.amp).map(b => [b.id, r2(b.y)]),
       };
     }
   }
 
-  return { Sim, genMap, movePlayer, raycast, rayBox, overlap, TOOLS, ITEMS, TOOL_IDX, MAPS, COLORS, PH, PW };
+  return { Sim, genMap, movePlayer, raycast, rayBox, overlap, liftY, envFor, blockData, TOOLS, ITEMS, TOOL_IDX, MAPS, MODS, HATS, COLORS, PH, PW, DASH_CD };
 });

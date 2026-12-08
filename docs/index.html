@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Lava Royale</title>
-<meta name="claude:search" content="A 3D floor-is-lava battle royale game. Climb towering maps of floating blocks while the lava rises, grab drills, bombs, hammers, blasters and builder blocks to break floors and knock rivals into the lava, and be the last one standing. Play solo against bots, or host and join online rooms with friends by code, invite link or public room list.">
+<meta name="claude:search" content="A 3D floor-is-lava battle royale game. Climb towering maps of floating blocks while the lava rises, dash, dive and ground-pound, grab drills, bombs, hammers, blasters, swappers, banana peels and springs to break floors and knock rivals into the lava, and be the last one standing. Play solo against bots, or host and join online rooms with friends by code, invite link or public room list.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 <style>
@@ -51,7 +51,7 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 .room{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bas2);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px}
 .room small{display:block;color:var(--dim);font-size:13px}
 .room button{min-height:40px}
-#roomChip{position:absolute;left:16px;top:96px;display:flex;align-items:center;gap:10px;pointer-events:auto;background:rgba(23,11,16,.75);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 12px;font-size:14px}
+#roomChip{justify-self:start;margin-top:4px;text-shadow:none;display:flex;align-items:center;gap:10px;pointer-events:auto;background:rgba(23,11,16,.75);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 12px;font-size:14px}
 #roomChip b{color:var(--ember);letter-spacing:1px}
 #roomChip button{min-height:36px;font-size:13px;padding:0 10px;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -74,7 +74,7 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 #tool .nm{font-size:17px}#tool .tp{font-size:13px;color:var(--dim);font-weight:700}
 .pips{display:flex;gap:3px;margin-top:3px}.pips i{width:10px;height:6px;border-radius:3px;background:var(--ember)}
 #boots{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);font-size:14px;color:#e2b8ff;text-shadow:0 2px 3px #000}
-#meter{position:absolute;right:20px;top:50%;height:46vh;width:14px;transform:translateY(-50%);background:rgba(23,11,16,.7);border:2px solid var(--line);border-radius:9px}
+#meter{position:absolute;right:20px;top:58%;height:42vh;width:14px;transform:translateY(-50%);background:rgba(23,11,16,.7);border:2px solid var(--line);border-radius:9px}
 #meter .lv{position:absolute;left:0;right:0;bottom:0;border-radius:0 0 7px 7px;background:linear-gradient(0deg,#ff3d00,#ffb02e);box-shadow:0 0 14px #ff5b14}
 #meter .d{position:absolute;left:50%;width:8px;height:8px;margin:0 0 -4px -4px;border-radius:50%;border:1px solid rgba(0,0,0,.6)}
 #meter .d.me{width:14px;height:14px;margin:0 0 -7px -7px;border:2px solid #fff}
@@ -97,29 +97,67 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 .tb{position:absolute;pointer-events:auto;width:76px;height:76px;border-radius:50%;font:400 18px 'Lilita One',sans-serif;background:rgba(23,11,16,.6);border:2px solid var(--ember)}
 #bJump{right:28px;bottom:40px}#bUse{right:120px;bottom:24px;border-color:var(--lava)}
 
+
+.tl .mod{font-size:13px;color:#170b10;background:var(--ember);border-radius:8px;padding:2px 8px;justify-self:start}
+#banner.pop{animation:pop .35s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{0%{transform:scale(.6)}100%{transform:scale(1)}}
+#toast{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);font-size:15px;background:rgba(23,11,16,.85);border:1px solid var(--line);padding:6px 14px;border-radius:10px;transition:opacity .4s;opacity:0;max-width:90vw;text-align:center}
+#vig{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(255,60,0,0) 55%,rgba(255,60,0,.55) 100%);transition:opacity .2s}
+#cross.lock:before,#cross.lock:after{background:#ff5b14}
+#dashR{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:14px 0 0 -17px;border-radius:50%;background:conic-gradient(rgba(255,244,234,.75) var(--p,100%),rgba(255,244,234,.12) 0);-webkit-mask:radial-gradient(circle,transparent 12px,#000 13px);mask:radial-gradient(circle,transparent 12px,#000 13px);opacity:.5;transform:scale(.55);transition:opacity .2s}
+#dashR.ready{opacity:.0}
+#results{position:absolute;left:50%;top:61%;transform:translate(-50%,-50%);background:rgba(23,11,16,.93);border:2px solid var(--line);border-radius:18px;padding:16px 20px;min-width:min(440px,94vw);pointer-events:none}
+#results h3{font:400 28px 'Lilita One',sans-serif;margin:0 0 8px;color:var(--ember)}
+#results table{width:100%;border-collapse:collapse;font-size:15px}
+#results td,#results th{padding:4px 8px;text-align:left}#results th{color:var(--dim);font-size:12px}
+#results td.n{text-align:right;font-variant-numeric:tabular-nums}
+#results tr.me td{color:var(--ember)}
+#resAw{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.aw{background:var(--bas2);border:1px solid var(--line);border-radius:10px;padding:4px 10px;font-size:13px}
+.aw b{color:var(--ember)}
+.look{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}
+#swatches{display:flex;flex-wrap:wrap;gap:6px}
+#swatches button{width:26px;height:26px;min-height:26px;padding:0;border-radius:50%;border:2px solid rgba(0,0,0,.4)}
+#swatches button.on{outline:3px solid var(--ash);outline-offset:1px}
+#swatches .sw0{background:conic-gradient(#ff5a5f,#ffd23f,#5fd38d,#3aa0ff,#c77dff,#ff5a5f);font-size:13px;color:#170b10}
+.settings{display:grid;gap:10px}
+.settings .s{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:10px;align-items:center;font-size:15px}
+.settings input[type=range]{min-height:24px;padding:0;accent-color:var(--lava)}
+.settings select{min-height:36px}
+.ov .card{gap:12px;width:min(420px,94vw);max-height:92vh}
+.settings input[type=checkbox]{width:22px;min-height:22px;height:22px;justify-self:end;accent-color:var(--lava)}
+#setOv .card{width:min(420px,94vw)}
+#bDash{right:44px;bottom:126px;width:62px;height:62px;font-size:14px;border-color:#6cf5d0}
+#bPound{right:120px;bottom:110px;width:56px;height:56px;font-size:12px;padding:0}
+#bEmote{right:16px;top:64px;width:48px;height:48px;font-size:20px}
+
 @media(max-width:600px){
   #menu{align-items:flex-end;background:linear-gradient(0deg,rgba(23,11,16,.95) 0,rgba(23,11,16,.85) 60%,rgba(23,11,16,0) 100%)}
   .keys{display:none}
-  #tool{bottom:auto;top:60px;padding:6px 10px}#tool .tp{display:none}
+  #tool{bottom:auto;top:150px;left:16px;transform:none;padding:6px 10px}#tool .tp{display:none}#tool .ic{width:32px;height:32px;font-size:17px}
   #meter{height:34vh;right:10px}
   #feed{top:auto;bottom:180px;right:10px;font-size:12px}
   #hint{display:none}
+  #results{top:50%}
 }
 @media(prefers-reduced-motion:reduce){#banner{transition:none}}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="vig"></div>
 
 <div id="menu">
   <div class="card">
     <h1>Lava Royale<span>the floor is lava</span></h1>
-    <p class="lede">The lava is rising. Climb, grab tools, smash floors and shove rivals off. Last one standing wins.</p>
-    <div><label for="nm">Your name</label><input id="nm" maxlength="16" autocomplete="off" spellcheck="false" value="Player"></div>
+    <p class="lede">The lava is rising. Climb, dash, dive, ground-pound and shove your friends off. Last one standing wins.</p>
+    <div class="look"><div><label for="nm">Your name</label><input id="nm" maxlength="16" autocomplete="off" spellcheck="false" value="Player"></div><div><label for="hatSel">Hat</label><select id="hatSel"></select></div></div>
+    <div><label>Colour</label><div id="swatches"></div></div>
     <div class="row">
       <div><label for="bots">Bots</label><select id="bots"><option>3</option><option>5</option><option selected>7</option><option>9</option><option>11</option></select></div>
-      <div><label for="mapSel">Map</label><select id="mapSel"><option value="-1">Rotate all</option><option value="0">Spiral Spire</option><option value="1">Sky Islands</option><option value="2">Scaffold City</option><option value="3">Cube Cloud</option></select></div>
+      <div><label for="mapSel">Map</label><select id="mapSel"></select></div>
     </div>
+    <div class="row"><label class="chk"><input type="checkbox" id="mods" checked> Wild rounds (low gravity, meteors…)</label><button id="bSettings">Settings</button></div>
     <div class="btns">
       <button class="go" id="bSolo">Play vs bots</button>
       <div class="row"><button id="bHost">Host a room</button><label class="chk"><input type="checkbox" id="pubRoom" checked> List publicly</label></div>
@@ -131,33 +169,58 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
     <div class="rhead"><span>Public rooms</span><button id="bRefresh">Refresh</button></div>
     <div id="rooms"></div>
     <ul class="keys">
-      <li><b>WASD</b> move</li><li><b>Mouse</b> look</li><li><b>Space</b> jump</li><li><b>Click</b>/<b>F</b> use tool</li><li><b>Tab</b> scores</li><li><b>M</b> mute</li>
+      <li><b>WASD</b> move</li><li><b>Mouse</b> or <b>Q</b>/<b>E</b> look</li><li><b>Space</b> jump</li><li><b>Shift</b>/right-click dash · in the air: dive</li><li><b>C</b> ground-pound</li><li><b>Click</b>/<b>F</b> use tool</li><li><b>1</b>–<b>4</b> emotes</li><li><b>Tab</b> scores</li>
     </ul>
     <div id="loading">Loading 3D engine…</div>
   </div>
 </div>
 
 <div id="hud" hidden>
-  <div class="tl"><div class="map" id="hMap">Spiral Spire</div><div class="sub" id="hAlive"></div><div class="sub" id="hLava"></div></div>
-  <div id="roomChip" hidden>Room <b id="roomCode"></b><button id="bCopy">Copy invite link</button></div>
+  <div class="tl"><div class="map" id="hMap">Spiral Spire</div><div class="mod" id="hMod" hidden></div><div class="sub" id="hAlive"></div><div class="sub" id="hLava"></div>
+    <div id="roomChip" hidden>Room <b id="roomCode"></b><button id="bCopy">Copy invite link</button></div></div>
   <div class="tr"><button id="bScores">Scores</button><button id="bMute">Sound on</button><button id="bLeave">Leave</button></div>
   <div id="feed"></div>
   <div id="banner"></div>
-  <div id="cross"></div>
+  <div id="cross"></div><div id="dashR" hidden></div><div id="toast"></div>
   <div id="boots" hidden></div>
   <div id="tool"><div class="ic" id="tIc">!</div><div><div class="nm" id="tNm">Fists</div><div class="pips" id="tPips"></div><div class="tp" id="tTp"></div></div></div>
   <div id="meter"><div class="lv" id="mLv"></div><div id="mDots"></div></div>
-  <div id="hint">Click to lock the mouse · WASD move · Space jump · Click use</div>
+  <div id="hint">Click to lock the mouse · WASD move · Space jump · Shift dash · C pound · Click use</div>
+  <div id="results" hidden><h3>Round results</h3><table><thead><tr><th></th><th>Player</th><th>KOs</th><th>Tackles</th><th>Climbed</th></tr></thead><tbody id="resBody"></tbody></table><div id="resAw"></div></div>
   <div id="scores" hidden><table><thead><tr><th>Player</th><th>Wins</th><th>KOs</th><th></th></tr></thead><tbody id="sBody"></tbody></table></div>
 </div>
 
 <div id="pause" class="ov" hidden>
-  <div class="card"><h2>Paused</h2><button class="go" id="bResume">Resume</button><button id="bQuit">Main menu</button></div>
+  <div class="card"><h2>Paused</h2><button class="go" id="bResume">Resume</button>
+    <div class="settings">
+      <label class="s">Look sensitivity<input type="range" data-k="sens" min="0.3" max="3" step="0.1"></label>
+      <label class="s">Invert up/down<input type="checkbox" data-k="invert"></label>
+      <label class="s">Auto camera (great on trackpads)<input type="checkbox" data-k="autoCam"></label>
+      <label class="s">Aim assist<input type="checkbox" data-k="assist"></label>
+      <label class="s">Graphics<select data-k="quality"><option value="high">High</option><option value="low">Fast</option></select></label>
+      <label class="s">Music<input type="range" data-k="music" min="0" max="1" step="0.05"></label>
+      <label class="s">Sound effects<input type="range" data-k="sfx" min="0" max="1" step="0.05"></label>
+    </div>
+    <button id="bQuit">Main menu</button></div>
+</div>
+
+<div id="setOv" class="ov" hidden>
+  <div class="card"><h2>Settings</h2>
+    <div class="settings">
+      <label class="s">Look sensitivity<input type="range" data-k="sens" min="0.3" max="3" step="0.1"></label>
+      <label class="s">Invert up/down<input type="checkbox" data-k="invert"></label>
+      <label class="s">Auto camera (great on trackpads)<input type="checkbox" data-k="autoCam"></label>
+      <label class="s">Aim assist<input type="checkbox" data-k="assist"></label>
+      <label class="s">Graphics<select data-k="quality"><option value="high">High</option><option value="low">Fast</option></select></label>
+      <label class="s">Music<input type="range" data-k="music" min="0" max="1" step="0.05"></label>
+      <label class="s">Sound effects<input type="range" data-k="sfx" min="0" max="1" step="0.05"></label>
+    </div>
+    <button class="go" id="bSetClose">Done</button></div>
 </div>
 
 <div id="touch" hidden>
   <div id="stick"><div id="knob"></div></div>
-  <button class="tb" id="bUse">Use</button><button class="tb" id="bJump">Jump</button>
+  <button class="tb" id="bUse">Use</button><button class="tb" id="bJump">Jump</button><button class="tb" id="bDash">Dash</button><button class="tb" id="bPound">Pound</button><button class="tb" id="bEmote" aria-label="Emote">!</button>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
