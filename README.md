@@ -65,13 +65,18 @@ Trackpad friendly: **Auto camera** swings the view behind you while you run, and
 | Swapper (2) | Trade places with whoever you aim at |
 | Banana (3) | Drop a peel; whoever steps on it slips |
 | Spring (3) | Places a bounce pad |
+| Rocket (3) | Blasts you straight up; works mid-air |
 | Jump boots | 12 s of higher jumps plus a double jump |
+
+**Supply drops:** if you go about 9 seconds without gaining height (sooner when the lava is close), a crate holding a Builder (9 blocks) or a Rocket parachutes onto your block. For its first 6 seconds only you can grab it. Items that spawn low near the lava also lean toward climbing tools.
+
+**Every map is climbable:** each generated layout is checked with the same jump graph the bots use, and any layout without a route from the ground to the summit is re-rolled.
 
 Blocks: **ice** is slippery, **pink** pads bounce you, **sandy** blocks crumble, **teal** lifts ride up and down, **gold** marks the summit.
 
 ## Maps and wild rounds
 
-Spiral Spire, Sky Islands, Scaffold City, Cube Cloud, Pillar Peak and Sky Rings. Each round generates a fresh variation. With **Wild rounds** on, about half the rounds get a modifier: Low Gravity, Meteor Shower, Ice Age, Tool Frenzy or Turbo. Every so often the lava surges. Rounds end with a results card (KOs, tackles, best climb) and the winner wears a crown next round.
+Spiral Spire, Sky Islands, Scaffold City, Cube Cloud, Pillar Peak and Sky Rings. Each round generates a fresh variation. With **Wild rounds** on, about half the rounds get a modifier: Low Gravity, Meteor Shower, Ice Age, Tool Frenzy or Turbo. Every so often the lava surges. Chain KOs for DOUBLE / TRIPLE KO call-outs, and the final KO plays in slow motion. Rounds end with a results card (KOs, tackles, best climb) and the winner wears a crown next round.
 
 ## How it's built
 

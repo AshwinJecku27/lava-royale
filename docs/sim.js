@@ -17,10 +17,11 @@
     swap:    { uses: 2, cd: 1.0,  name: 'Swapper', tip: 'Trade places with whoever you aim at' },
     banana:  { uses: 3, cd: 0.6,  name: 'Banana',  tip: 'Drop a peel. Anyone who steps on it slips' },
     spring:  { uses: 3, cd: 0.5,  name: 'Spring',  tip: 'Places a bounce pad' },
+    rocket:  { uses: 3, cd: 0.55, name: 'Rocket',  tip: 'Blasts you straight up. Works mid-air' },
   };
-  const ITEMS = ['drill', 'bomb', 'hammer', 'blaster', 'builder', 'swap', 'banana', 'spring', 'boots'];
-  const ITEM_W = [0.15, 0.13, 0.13, 0.11, 0.13, 0.07, 0.09, 0.08, 0.11];
-  const TOOL_IDX = [null, 'drill', 'bomb', 'hammer', 'blaster', 'builder', 'swap', 'banana', 'spring'];
+  const ITEMS = ['drill', 'bomb', 'hammer', 'blaster', 'builder', 'swap', 'banana', 'spring', 'boots', 'rocket'];
+  const ITEM_W = [0.13, 0.12, 0.12, 0.10, 0.16, 0.06, 0.08, 0.07, 0.08, 0.08];
+  const TOOL_IDX = [null, 'drill', 'bomb', 'hammer', 'blaster', 'builder', 'swap', 'banana', 'spring', 'rocket'];
   const MAPS = ['Spiral Spire', 'Sky Islands', 'Scaffold City', 'Cube Cloud', 'Pillar Peak', 'Sky Rings'];
   const MODS = {
     none:    { name: 'Classic',        tip: 'Climb. Survive. Shove.' },
@@ -95,20 +96,22 @@
           if (!placed) break;
         }
       }
-      top = 55;
+      top = Math.max(...B.filter(b => b.t !== 'ground').map(b => b.y + b.hy));
     } else if (idx === 2) {        // Scaffold City
-      const pos = [-12, -4, 4, 12]; const H = {};
+      top = 0; const pos = [-12, -4, 4, 12]; const H = {};
       const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
       for (const gx of pos) for (const gz of pos) {
         if (r() < 0.12) continue;
         const h = 22 + r() * 34; H[gx + ',' + gz] = h;
-        add(gx, h / 2 + 0.5, gz, 0.5, h / 2, 0.5, 'stone');
-        let side = Math.floor(r() * 4);
+        let side = Math.floor(r() * 4), ly = 1.2;
         for (let y = 1.2; y < h; y += 1.45) {
-          const d = dirs[side % 4]; side++;
+          const d = dirs[side % 4]; side++; ly = y;
           add(gx + d[0] * 1.7, y, gz + d[1] * 1.7, 1.0, 0.25, 1.0, pick());
         }
-        add(gx, h + 1.0, gz, 1.9, 0.25, 1.9, 'gold');
+        const gy = ly + 1.45, ph = (gy - 0.25 - 0.5) / 2;      // the cap sits one step above the last landing
+        add(gx, 0.5 + ph, gz, 0.5, ph, 0.5, 'stone');
+        add(gx, gy, gz, 1.2, 0.25, 1.2, 'gold');
+        top = Math.max(top, gy + 0.25);
       }
       for (const gx of pos) for (const gz of pos) {
         const h = H[gx + ',' + gz]; if (!h) continue;
@@ -116,7 +119,6 @@
         for (let y = 7.3; y < Math.min(h, hr || 0) - 2; y += 7 + r() * 3) add(gx + 4, y, gz, 2.6, 0.2, 0.6, 'wood');
         for (let y = 9.6; y < Math.min(h, hd || 0) - 2; y += 7 + r() * 3) add(gx, y, gz + 4, 0.6, 0.2, 2.6, 'wood');
       }
-      top = 57;
     } else if (idx === 3) {        // Cube Cloud
       const occ = new Set(); const key = (i, j, L) => i + ',' + j + ',' + L; const N = 4, LMAX = 35;
       const ok = (i, j, L) => { for (let d = -3; d <= 3; d++) if (d && occ.has(key(i, j, L + d))) return false; return true; };
@@ -327,7 +329,7 @@
   function buildNav(sim) {
     const nav = { adj: new Map() };
     const bl = sim.blocks.filter(b => !b.amp);
-    for (const b of bl) nav.adj.set(b.id, []);
+    for (const b of bl) { nav.adj.set(b.id, []); b.cov = false; b.lowA = 0; b.low = false; }
     for (let i = 0; i < bl.length; i++) for (let j = 0; j < bl.length; j++) {
       if (i === j) continue; const a = bl[i], b = bl[j];
       if (covered(a, b)) a.cov = true;
@@ -338,6 +340,19 @@
       if (a !== b && canHop(a, b) && !(a.low && b.y + b.hy - a.y - a.hy > 0.3)) nav.adj.get(a.id).push(b);
     }
     sim.nav = nav;
+  }
+  // can someone starting on the ground actually reach the summit? (bots' hop rules are a bit stricter than a human's)
+  function climbable(blocks, top) {
+    const fake = { blocks: blocks.map(b => Object.assign({}, b)) };
+    buildNav(fake);
+    const seen = new Set(), q = [];
+    for (const b of fake.blocks) if (b.t === 'ground' && !b.cov) { seen.add(b.id); q.push(b); }
+    let hi = -1e9;
+    while (q.length) {
+      const a = q.pop(); hi = Math.max(hi, a.y + a.hy);
+      for (const b of fake.nav.adj.get(a.id) || []) if (!seen.has(b.id) && !b.cov) { seen.add(b.id); q.push(b); }
+    }
+    return { ok: hi >= top - 3, hi };
   }
   function navPlan(sim, p, B, from) {
     const nav = sim.nav; if (!nav || !from) return null;
@@ -370,7 +385,7 @@
       let best = null, bd = 1e9;
       for (const q of sim.players) { if (q === p || !q.alive) continue; const d = Math.hypot(q.x - p.x, (q.y - p.y) * 1.5, q.z - p.z); if (d < bd) { bd = d; best = q; } }
       const t = p.tool;
-      const range = { hammer: 2.7, blaster: 10, bomb: 12, drill: 5.2, builder: 0, spring: 0, banana: 5, swap: 0 }[t] ?? 2.1;
+      const range = { hammer: 2.7, blaster: 10, bomb: 12, drill: 5.2, builder: 0, spring: 0, banana: 5, swap: 0, rocket: 0 }[t] ?? 2.1;
       const aggro = (0.12 + 0.35 * B.skill) * Math.min(1, 0.5 + sim.roundTime / 60);
       if (best && bd < range && Math.random() < aggro && !(t === 'drill' && best.ground === p.ground)) B.att = best;
       if (t === 'swap') {     // steal the spot of whoever is highest above us
@@ -383,7 +398,7 @@
       }
       if (best && !p.ground && best.y < p.y - 1.5 && Math.hypot(best.x - p.x, best.z - p.z) < 1.4 && Math.random() < 0.5) B.pound = true;
     }
-    if (p.tool === 'builder' && feet - lava < 2.4) { B.mode = 'tower'; return; }
+    if ((p.tool === 'builder' || p.tool === 'rocket') && feet - lava < 2.4) { B.mode = 'tower'; return; }
     const g = p.ground && !p.ground.dead ? p.ground : (p.stand && p.stand.t === 'bounce' && !p.stand.dead && p.y - PH < p.stand.y + 6 ? p.stand : null);
     if (!p.tool || Math.random() < 0.25) {
       let bi = null, bdi = 1e9;
@@ -399,7 +414,7 @@
     if (next) { if (next !== B.goal) { B.gt = 0; B.sc = 0; } B.goal = next; }
     else {
       B.goal = null;
-      if (p.tool === 'builder' || p.tool === 'spring') B.mode = 'tower';
+      if (p.tool === 'builder' || p.tool === 'spring' || p.tool === 'rocket') B.mode = 'tower';
       else if (g.t !== 'ground' || Math.random() < 0.5) B.gp = { x: g.x + (Math.random() - 0.5) * g.hx * 1.6, z: g.z + (Math.random() - 0.5) * g.hz * 1.6 };
     }
   }
@@ -425,8 +440,8 @@
     const feet = p.y - PH;
     if (B.mode === 'tower') {
       inp.mx = 0; inp.mz = 0; inp.jump = !!p.ground; inp.pitch = -1.2; inp.yaw = p.yaw;
-      inp.use = !p.ground && p.vy < 1.5 && (p.tool === 'builder' || p.tool === 'spring');
-      if (p.tool !== 'builder' && p.tool !== 'spring') B.t = 0;
+      inp.use = !p.ground && (p.tool === 'rocket' ? p.vy < 3 : p.vy < 1.5 && (p.tool === 'builder' || p.tool === 'spring'));
+      if (p.tool !== 'builder' && p.tool !== 'spring' && p.tool !== 'rocket') B.t = 0;
       return;
     }
     if (B.pound) { inp.pound = true; B.pound = false; }
@@ -523,7 +538,7 @@
       }
       p.yaw = Math.atan2(p.x, p.z); p.input.yaw = p.yaw;
       Object.assign(p, { vx: 0, vy: 0, vz: 0, alive: true, ghost: false, inRound: true, tool: null, uses: 0, boots: 0, kb: 0, lastHit: 0, cd: 0, ground: null, brain: null,
-        dbl: false, place: 0, dashT: 0, dashCd: 0, dive: false, pound: false, slipT: 0, rs: { ko: 0, tk: 0, bh: 0 } });
+        dbl: false, place: 0, dashT: 0, dashCd: 0, dive: false, pound: false, slipT: 0, rs: { ko: 0, tk: 0, bh: 0 }, bestY: p.y, bestT: 0, dropCd: 0, streak: 0, streakT: -99 });
       if (this.mod === 'frenzy') { const t = TOOL_IDX[1 + Math.floor(Math.random() * (TOOL_IDX.length - 1))]; p.tool = t; p.uses = TOOLS[t].uses; }
     }
     startRound() {
@@ -534,8 +549,12 @@
         this.mapIdx = this.mapBag.pop();
       }
       this.mod = this.modChoice === 'none' || this.rounds === 1 || Math.random() < 0.5 ? 'none' : MOD_KEYS[1 + Math.floor(Math.random() * (MOD_KEYS.length - 1))];
-      this.seed = (Math.random() * 1e9) | 0;
-      const m = genMap(this.mapIdx, this.seed);
+      let m;
+      for (let k = 0; k < 12; k++) {     // never hand out a map nobody can climb
+        this.seed = (Math.random() * 1e9) | 0;
+        m = genMap(this.mapIdx, this.seed);
+        if (climbable(m.blocks, m.top).ok) break;
+      }
       this.blocks = m.blocks; this.bid = m.nextId; this.top = m.top;
       this.items = []; this.proj = []; this.traps = []; this.lava = -4; this.phase = 'countdown'; this.timer = 4.5;
       this.roundTime = 0; this.liftT = 0; this.winner = 0; this.itemT = 3; this.meteorT = 6; this.surgeT = 28 + Math.random() * 10; this.surge = 0;
@@ -567,7 +586,20 @@
       }
       let w = Math.random(), t = ITEMS[0];
       for (let k = 0; k < ITEMS.length; k++) { w -= ITEM_W[k]; if (w <= 0) { t = ITEMS[k]; break; } }
+      // low on the map with the lava close: lean toward tools that help you go up
+      if (b.y + b.hy < this.lava + 6 && Math.random() < 0.35) t = Math.random() < 0.6 ? 'builder' : 'rocket';
       this.items.push({ id: this.nid++, t, x: b.x, y: b.y + b.hy + 0.7, z: b.z, bid: b.id });
+    }
+    // parachute a climbing tool down to someone who is stuck
+    airdrop(p) {
+      const g = p.ground && !p.ground.dead ? p.ground : null; if (!g) return false;
+      const t = Math.random() < 0.65 ? 'builder' : 'rocket';
+      const x = clamp(p.x, g.x - g.hx + 0.3, g.x + g.hx - 0.3), z = clamp(p.z, g.z - g.hz + 0.3, g.z + g.hz - 0.3);
+      const it = { id: this.nid++, t, x: R3(x), y: R3(g.y + g.hy + 0.7 + 16), z: R3(z), ty: g.y + g.hy + 0.7, bid: g.id, fall: true, own: p.id, ownT: this.time + 6, u: t === 'builder' ? 9 : 4 };
+      this.items.push(it);
+      p.dropCd = p.bot ? 24 : 15; p.bestT = this.roundTime; p.drops = (p.drops || 0) + 1;
+      this.emit({ t: 'drop', id: p.id, item: t, x: it.x, y: R3(it.ty), z: it.z });
+      return true;
     }
     removeBlock(b) {
       if (!b || b.dead) return;
@@ -636,6 +668,10 @@
           this.proj.push({ id: this.nid++, k: 'bomb', x: ex + d.x * 0.8, y: ey + d.y * 0.8, z: ez + d.z * 0.8, vx: d.x * 15 + p.vx * 0.3, vy: d.y * 15 + 4, vz: d.z * 15 + p.vz * 0.3, fuse: 2.2, age: 0, owner: p.id });
         } else if (t === 'builder') { if (!place(1, 0.25, 'placed')) { ok = false; p.cd = 0.1; } }
         else if (t === 'spring') { if (!place(0.9, 0.2, 'bounce')) { ok = false; p.cd = 0.1; } }
+        else if (t === 'rocket') {
+          p.vy = Math.max(p.vy, 0) * 0.3 + 15.5; p.ground = null; p.cut = true; p.pound = false; p.dive = false; p.airDash = false; p.kb = 0; p.coy = 0;
+          p.vx *= 0.6; p.vz *= 0.6;
+        }
         else if (t === 'swap') {
           const q = ray(28, 1.6);
           if (!q) { ok = false; p.cd = 0.2; }
@@ -680,9 +716,10 @@
       p.alive = false; p.tool = null;
       const by = p.lastHit && this.time - p.lastHitT < 8 ? p.lastHit : 0;
       const k = by && this.players.find(q => q.id === by);
-      if (k && k !== p) { k.kills++; k.rs.ko++; }
+      let streak = 0;
+      if (k && k !== p) { k.kills++; k.rs.ko++; k.streak = this.time - (k.streakT || -99) < 7 ? (k.streak || 0) + 1 : 1; k.streakT = this.time; streak = k.streak; }
       p.place = Math.max(2, this.players.filter(q => q.alive && q.inRound).length + 1);
-      this.emit({ t: 'die', id: p.id, by: k ? k.id : 0, x: R3(p.x), y: R3(this.lava), z: R3(p.z) });
+      this.emit({ t: 'die', id: p.id, by: k ? k.id : 0, s: streak, x: R3(p.x), y: R3(this.lava), z: R3(p.z), last: this.phase === 'play' && this.players.filter(q => q.inRound).length > 1 && this.players.filter(q => q.alive && q.inRound).length <= 1 ? 1 : 0 });
       if (this.phase === 'play' || this.phase === 'countdown') {    // come back as a ghost
         p.ghost = true; p.y = this.lava + 5; p.vx = p.vy = p.vz = 0; p.booCd = 3; p.brain = null;
       }
@@ -768,6 +805,14 @@
         if (p.ground && p.ground.t === 'crumble' && p.ground.ct === undefined) { p.ground.ct = 0.8; this.emit({ t: 'crumble', id: p.ground.id }); }
         if (i.use && p.cd <= 0 && this.phase === 'play') this.useTool(p);
         if (p.y - PH > p.rs.bh) p.rs.bh = p.y - PH;
+        // rescue: no real height gained for a while (or the lava is right there) -> supply drop
+        if (this.phase === 'play') {
+          if (p.y > p.bestY + 1) { p.bestY = p.y; p.bestT = this.roundTime; }
+          p.dropCd -= dt;
+          const feet = p.y - PH, stuckFor = this.roundTime - p.bestT, near = feet - this.lava < 3.5;
+          if (p.ground && p.dropCd <= 0 && feet < this.top - 3 && p.tool !== 'builder' && p.tool !== 'rocket' && !this.items.some(it => it.own === p.id)
+            && (stuckFor > 9 || (near && stuckFor > 3.5)) && this.roundTime > 6) this.airdrop(p);
+        }
       }
       for (const p of this.players) {   // emotes, for the living and ghosts alike
         const e = p.input.emote | 0;
@@ -823,10 +868,16 @@
       // items
       for (const it of this.items) {
         const b = this.blocks.find(q => q.id === it.bid);
+        if (it.fall) {
+          if (b && !b.dead) it.ty = b.y + b.hy + 0.7;
+          it.y = Math.max(it.ty, it.y - 5 * dt);
+          if (it.y <= it.ty + 1e-3) it.fall = false;
+        }
         if (!b || b.dead || it.y < this.lava) { it.dead = true; continue; }
         for (const p of A) {
           if (Math.abs(p.x - it.x) > 1.1 || Math.abs(p.z - it.z) > 1.1 || Math.abs(p.y - it.y) > 1.5) continue;
-          if (it.t === 'boots') { p.boots = 12; p.dbl = true; } else { p.tool = it.t; p.uses = TOOLS[it.t].uses; }
+          if (it.own && it.own !== p.id && this.time < it.ownT) continue;
+          if (it.t === 'boots') { p.boots = 12; p.dbl = true; } else { p.tool = it.t; p.uses = it.u || TOOLS[it.t].uses; }
           it.dead = true; this.emit({ t: 'pick', id: p.id, item: it.t }); break;
         }
       }
@@ -862,7 +913,7 @@
         p: this.players.map(p => [p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vy), r2(p.vz), r2(p.yaw), r2(p.pitch),
           (p.alive ? 1 : 0) | (p.ground ? 2 : 0) | (p.inRound ? 4 : 0) | (p.kb > 0 ? 8 : 0) | (p.ghost ? 16 : 0) | (p.dashT > 0 ? 32 : 0) | (p.dive ? 64 : 0) | (p.pound ? 128 : 0) | (p.slipT > 0 ? 256 : 0),
           TOOL_IDX.indexOf(p.tool), p.uses, r2(Math.max(0, p.boots)), p.hitN, r2(Math.max(0, p.dashCd || 0))]),
-        i: this.items.map(i => [i.id, ITEMS.indexOf(i.t), r2(i.x), r2(i.y), r2(i.z)]),
+        i: this.items.map(i => [i.id, ITEMS.indexOf(i.t), r2(i.x), r2(i.y), r2(i.z), i.fall ? 1 : 0]),
         b: this.proj.map(b => [b.id, r2(b.x), r2(b.y), r2(b.z), b.k === 'meteor' ? 1 : 0]),
         tr: this.traps.map(t => [t.id, t.x, t.y, t.z]),
         m: this.blocks.filter(b => b.amp).map(b => [b.id, r2(b.y)]),
@@ -870,5 +921,5 @@
     }
   }
 
-  return { Sim, genMap, movePlayer, raycast, rayBox, overlap, liftY, envFor, blockData, TOOLS, ITEMS, TOOL_IDX, MAPS, MODS, HATS, COLORS, PH, PW, DASH_CD };
+  return { Sim, climbable, genMap, movePlayer, raycast, rayBox, overlap, liftY, envFor, blockData, TOOLS, ITEMS, TOOL_IDX, MAPS, MODS, HATS, COLORS, PH, PW, DASH_CD };
 });

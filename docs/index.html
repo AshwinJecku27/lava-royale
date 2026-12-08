@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Lava Royale</title>
-<meta name="claude:search" content="A 3D floor-is-lava battle royale game. Climb towering maps of floating blocks while the lava rises, dash, dive and ground-pound, grab drills, bombs, hammers, blasters, swappers, banana peels and springs to break floors and knock rivals into the lava, and be the last one standing. Play solo against bots, or host and join online rooms with friends by code, invite link or public room list.">
+<meta name="claude:search" content="A 3D floor-is-lava battle royale game. Climb towering maps of floating blocks while the lava rises, dash, dive and ground-pound, grab drills, bombs, hammers, blasters, swappers, banana peels, springs and rockets to break floors and knock rivals into the lava, and be the last one standing. Play solo against bots, or host and join online rooms with friends by code, invite link or public room list.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 <style>
@@ -138,6 +138,11 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
 
 .tl .mod{font-size:13px;color:#170b10;background:var(--ember);border-radius:8px;padding:2px 8px;justify-self:start}
 #banner.pop{animation:pop .35s cubic-bezier(.2,1.6,.4,1)}
+#announce{position:absolute;left:0;right:0;top:38%;text-align:center;pointer-events:none;opacity:0}
+#announce b{display:block;font:400 clamp(40px,8vw,92px)/1 'Lilita One',sans-serif;letter-spacing:2px;text-shadow:0 5px 0 #5a1200,0 0 40px rgba(255,140,40,.9)}
+#announce small{display:block;font:800 17px Nunito,sans-serif;color:#fff;margin-top:6px;text-shadow:0 2px 4px #000}
+#announce.go{animation:ann 1.7s cubic-bezier(.2,1.4,.4,1) forwards}
+@keyframes ann{0%{opacity:0;transform:scale(2.4) rotate(-6deg)}12%{opacity:1;transform:scale(.95) rotate(2deg)}20%{transform:scale(1.05) rotate(-1deg)}75%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.9) translateY(-20px)}}
 @keyframes pop{0%{transform:scale(.6)}100%{transform:scale(1)}}
 #toast{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);font-size:15px;background:rgba(23,11,16,.85);border:1px solid var(--line);padding:6px 14px;border-radius:10px;transition:opacity .4s;opacity:0;max-width:90vw;text-align:center}
 #vig{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(255,60,0,0) 55%,rgba(255,60,0,.55) 100%);transition:opacity .2s}
@@ -227,7 +232,7 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
       <li><b>WASD</b> move</li><li><b>Mouse</b> or <b>Q</b> <b>E</b> look</li><li><b>Space</b> jump (hold = higher)</li><li><b>Shift</b> or right-click: dash. In the air: dive</li>
       <li><b>C</b> ground-pound</li><li><b>Click</b> or <b>F</b> use tool</li><li><b>1</b>–<b>4</b> emotes</li><li><b>Tab</b> scores · <b>M</b> mute</li>
     </ul>
-    <p class="note">Dash into people to tackle them. Grab glowing items for tools. When you melt, you're a ghost: click near the living to BOO them off their perch.</p>
+    <p class="note">Dash into people to tackle them. Grab glowing items for tools. Stuck with nowhere to climb? A supply crate with a Builder or Rocket parachutes down to you. When you melt, you're a ghost: click near the living to BOO them off their perch.</p>
     <button class="go" id="bHowClose">Got it</button></div>
 </div>
 
@@ -237,6 +242,7 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
   <div class="tr"><button id="bScores">Scores</button><button id="bMute">Sound on</button><button id="bLeave">Leave</button></div>
   <div id="feed"></div>
   <div id="banner"></div>
+  <div id="announce"></div>
   <div id="cross"></div><div id="dashR" hidden></div><div id="toast"></div>
   <div id="boots" hidden></div>
   <div id="tool"><div class="ic" id="tIc">!</div><div><div class="nm" id="tNm">Fists</div><div class="pips" id="tPips"></div><div class="tp" id="tTp"></div></div></div>

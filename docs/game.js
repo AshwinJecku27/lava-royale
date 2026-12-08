@@ -6,8 +6,8 @@
   if (!T || !S) { $('loading').textContent = 'Could not load the 3D engine. Check your connection and reload.'; return; }
   $('loading').hidden = true;
 
-  const TOOL_COL = { drill: 0x9ad1ff, bomb: 0xff5a3c, hammer: 0xffc23d, blaster: 0x6cf5d0, builder: 0xf0c66b, swap: 0xc77dff, banana: 0xffe14d, spring: 0xff4fa3, boots: 0xb388ff, punch: 0xffffff };
-  const TOOL_LET = { drill: 'D', bomb: 'B', hammer: 'H', blaster: 'Z', builder: '+', swap: 'S', banana: 'b', spring: '^' };
+  const TOOL_COL = { drill: 0x9ad1ff, bomb: 0xff5a3c, hammer: 0xffc23d, blaster: 0x6cf5d0, builder: 0xf0c66b, swap: 0xc77dff, banana: 0xffe14d, spring: 0xff4fa3, boots: 0xb388ff, rocket: 0xff7a2a, punch: 0xffffff };
+  const TOOL_LET = { drill: 'D', bomb: 'B', hammer: 'H', blaster: 'Z', builder: '+', swap: 'S', banana: 'b', spring: '^', rocket: 'R' };
   const BLOCK_COL = { ground: 0x2f2328, stone: 0x6f7890, wood: 0xa2602e, ice: 0xa5e6ff, crumble: 0xc98a3f, bounce: 0xff4fa3, placed: 0xf0c66b, gold: 0xffc23d, lift: 0x56d6c4 };
   const EMOTES = ['', 'HI!', 'HAHA', 'GG', 'NOOO'];
   const EMOTE_COL = ['', '#7fd0ff', '#ffd23f', '#5fd38d', '#ff7a7a'];
@@ -200,8 +200,12 @@
   function blockShader(sh) {
     sh.uniforms.lavaY = glowU.lavaY; sh.uniforms.tm = glowU.tm;
     sh.vertexShader = 'varying vec2 vE;varying vec2 vF;varying vec3 vWp;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
-      vec3 sc=vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));vec3 an=abs(normal);
-      vF=an.x>.5?sc.zy:an.y>.5?sc.xz:sc.xy;vE=uv*vF;vWp=(modelMatrix*vec4(transformed,1.)).xyz;`);
+      mat4 mm=modelMatrix;
+      #ifdef USE_INSTANCING
+        mm=modelMatrix*instanceMatrix;
+      #endif
+      vec3 sc=vec3(length(mm[0].xyz),length(mm[1].xyz),length(mm[2].xyz));vec3 an=abs(normal);
+      vF=an.x>.5?sc.zy:an.y>.5?sc.xz:sc.xy;vE=uv*vF;vWp=(mm*vec4(transformed,1.)).xyz;`);
     sh.fragmentShader = 'uniform float lavaY,tm;varying vec2 vE;varying vec2 vF;varying vec3 vWp;\n' + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
         float ed=min(min(vE.x,vF.x-vE.x),min(vE.y,vF.y-vE.y));diffuseColor.rgb*=mix(1.32,1.,smoothstep(.03,.13,ed));
@@ -223,24 +227,58 @@
     return mat;
   });
   const blockGroup = new T.Group(); scene.add(blockGroup);
+  // Blocks are drawn as one InstancedMesh per material: a few draw calls instead of hundreds.
+  const _bm = new T.Matrix4(), _bq = new T.Quaternion(), _bs = new T.Vector3();
+  class Batch {
+    constructor(mat, shadow) { this.mat = mat; this.shadow = shadow; this.list = []; this.cap = 0; this.mesh = null; }
+    grow(n) {
+      if (n <= this.cap) return;
+      this.cap = Math.max(64, n * 1.5 | 0);
+      if (this.mesh) { blockGroup.remove(this.mesh); this.mesh.dispose && this.mesh.dispose(); }
+      const m = new T.InstancedMesh(boxGeo, this.mat, this.cap);
+      m.castShadow = this.shadow; m.receiveShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      this.mesh = m; blockGroup.add(m);
+      this.list.forEach((h, i) => this.write(h, i));
+    }
+    write(h, i) {
+      const b = h.userData.b;
+      _bm.compose(h.position, _bq, _bs.set(b.hx * 2, b.hy * 2, b.hz * 2));
+      this.mesh.setMatrixAt(i, _bm); this.dirty = true;
+    }
+    add(h) { this.grow(this.list.length + 1); h.idx = this.list.length; this.list.push(h); this.write(h, h.idx); this.mesh.count = this.list.length; }
+    remove(h) {
+      const i = h.idx, last = this.list.pop();
+      if (last !== h) { this.list[i] = last; last.idx = i; this.write(last, i); }
+      this.mesh.count = this.list.length; this.dirty = true;
+    }
+    clear() { this.list = []; if (this.mesh) this.mesh.count = 0; }
+    flush() { if (this.dirty && this.mesh) { this.mesh.instanceMatrix.needsUpdate = true; this.dirty = false; } }
+  }
+  const batches = {};
+  function batchFor(t, v) { const k = t + v; return batches[k] || (batches[k] = new Batch(blockMats[t][v], t !== 'ground')); }
   const blockMeshes = new Map(); const shaking = new Map(); let lifts = [];
   function addBlockMesh(b) {
-    const m = new T.Mesh(boxGeo, blockMats[b.t] ? blockMats[b.t][b.id % 3] : blockMats.stone[0]);
-    m.position.set(b.x, b.y, b.z); m.scale.set(b.hx * 2, b.hy * 2, b.hz * 2);
-    m.castShadow = b.t !== 'ground'; m.receiveShadow = true; m.userData.b = b;
-    blockGroup.add(m); blockMeshes.set(b.id, m);
-    if (b.amp) lifts.push(m);
-    if (b.t === 'bounce') { const pad = new T.Mesh(padGeo, padMat); pad.position.y = 0.5; m.add(pad); }
+    const t = blockMats[b.t] ? b.t : 'stone';
+    const h = { position: new T.Vector3(b.x, b.y, b.z), userData: { b }, batch: batchFor(t, b.id % 3), idx: -1, pad: null };
+    h.batch.add(h); blockMeshes.set(b.id, h);
+    if (b.amp) lifts.push(h);
+    if (b.t === 'bounce') { const pad = new T.Mesh(padGeo, padMat); pad.scale.set(b.hx * 2, 1, b.hz * 2); blockGroup.add(pad); h.pad = pad; }
+    moveBlock(h);
+  }
+  function moveBlock(h) {
+    h.batch.write(h, h.idx);
+    if (h.pad) h.pad.position.set(h.position.x, h.position.y + h.userData.b.hy + 0.03, h.position.z);
   }
   const padGeo = new T.CylinderGeometry(0.35, 0.4, 0.06, 18), padMat = new T.MeshBasicMaterial({ color: 0xffb3dd });
   function rebuildBlocks(blocks) {
-    for (const m of blockMeshes.values()) blockGroup.remove(m);
+    for (const h of blockMeshes.values()) if (h.pad) blockGroup.remove(h.pad);
+    for (const k in batches) batches[k].clear();
     blockMeshes.clear(); shaking.clear(); lifts = [];
     for (const b of blocks) if (!b.dead) addBlockMesh(b);
   }
   function removeBlockMesh(id) {
     const m = blockMeshes.get(id); if (!m) return;
-    const b = m.userData.b; blockGroup.remove(m); blockMeshes.delete(id); shaking.delete(id);
+    const b = m.userData.b; m.batch.remove(m); if (m.pad) blockGroup.remove(m.pad); blockMeshes.delete(id); shaking.delete(id);
     lifts = lifts.filter(q => q !== m);
     const n = Math.min(26, 6 + Math.round(b.hx * b.hz * 5));
     for (let i = 0; i < n; i++) debris.spawn(b.x + (Math.random() - 0.5) * b.hx * 2, m.position.y + (Math.random() - 0.5) * b.hy * 2, b.z + (Math.random() - 0.5) * b.hz * 2,
@@ -316,6 +354,14 @@
     else if (t === 'swap') { add(new T.TorusGeometry(0.18, 0.05, 8, 20), new T.MeshBasicMaterial({ color: 0xc77dff }), 0, 0, 0); add(new T.SphereGeometry(0.1, 10, 8), M(0xffffff, 0x6020a0), 0, 0, 0); }
     else if (t === 'banana') { add(new T.TorusGeometry(0.22, 0.07, 8, 14, Math.PI * 0.9), M(0xffe14d, 0x2a2000, 0.6, 0), 0, 0, 0, 0, 0.3); }
     else if (t === 'spring') { for (let i = 0; i < 4; i++) add(new T.TorusGeometry(0.15, 0.035, 6, 16), M(0xff4fa3, 0x300018), 0, i * 0.09 - 0.12, 0, Math.PI / 2); add(new T.CylinderGeometry(0.2, 0.2, 0.05, 14), M(0xdddddd), 0, 0.24, 0); }
+    else if (t === 'rocket') {
+      add(new T.CylinderGeometry(0.11, 0.11, 0.42, 12), M(0xf4f0e6, 0x201008, 0.4, 0.2), 0, 0, 0);
+      add(new T.ConeGeometry(0.11, 0.2, 12), M(0xff4a2a, 0x300800), 0, 0.31, 0);
+      for (let i = 0; i < 3; i++) { const f = add(new T.BoxGeometry(0.02, 0.14, 0.12), M(0xff4a2a, 0x300800), Math.cos(i * 2.094) * 0.12, -0.16, Math.sin(i * 2.094) * 0.12); f.rotation.y = -i * 2.094; }
+      add(new T.CylinderGeometry(0.06, 0.12, 0.08, 10), M(0x333338), 0, -0.25, 0);
+      const fl = add(new T.ConeGeometry(0.08, 0.26, 10), new T.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.85, blending: T.AdditiveBlending, depthWrite: false }), 0, -0.4, 0, Math.PI);
+      fl.castShadow = false; g.userData.flame = fl;
+    }
     else if (t === 'boots') { add(new T.BoxGeometry(0.16, 0.18, 0.3), M(0xb388ff, 0x301050), -0.12, 0, 0); add(new T.BoxGeometry(0.16, 0.18, 0.3), M(0xb388ff, 0x301050), 0.12, 0, 0); }
     return g;
   }
@@ -396,7 +442,27 @@
     const r = new T.Mesh(new T.TorusGeometry(0.6, 0.06, 6, 24), new T.MeshBasicMaterial({ color: TOOL_COL[it.t], transparent: true, opacity: 0.9 })); r.rotation.x = Math.PI / 2; r.position.y = -0.45; g.add(r);
     const beam = new T.Mesh(beamGeo, new T.MeshBasicMaterial({ color: TOOL_COL[it.t], transparent: true, opacity: 0.22, blending: T.AdditiveBlending, depthWrite: false }));
     beam.position.y = 1.6; g.add(beam);
-    g.userData.spin = t; scene.add(g); return g;
+    g.userData.spin = t;
+    if (it.fall) {     // supply drop: crate under a striped parachute
+      const crate = new T.Mesh(boxGeo, M(0x8a5a2b, 0x1a0c00, 0.8, 0)); crate.scale.set(0.8, 0.8, 0.8); crate.position.y = -0.1; crate.castShadow = true;
+      const band = new T.Mesh(boxGeo, M(0xffc23d, 0x302000, 0.6, 0.1)); band.scale.set(0.84, 0.16, 0.84); crate.add(band); band.scale.divideScalar(0.8);
+      const chute = new T.Group();
+      const canopy = new T.Mesh(new T.SphereGeometry(1.5, 16, 8, 0, 6.283, 0, 1.2), new T.MeshStandardMaterial({ color: 0xffffff, vertexColors: false, roughness: 0.8, side: T.DoubleSide, map: chuteTex() }));
+      canopy.position.y = 2.2; chute.add(canopy);
+      const lineMat = new T.LineBasicMaterial({ color: 0x333333 }), pts = [];
+      for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; pts.push(new T.Vector3(0, 0.25, 0), new T.Vector3(Math.cos(a) * 1.4, 2.2 + 0.55, Math.sin(a) * 1.4)); }
+      chute.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(pts), lineMat));
+      g.add(crate, chute); g.userData.chute = chute; g.userData.crate = crate; t.visible = false; beam.visible = false; r.visible = false;
+      g.userData.parts = [t, beam, r];
+    }
+    scene.add(g); return g;
+  }
+  let _chuteTex = null;
+  function chuteTex() {
+    if (_chuteTex) return _chuteTex;
+    const c = document.createElement('canvas'); c.width = 128; c.height = 8; const x = c.getContext('2d');
+    for (let i = 0; i < 8; i++) { x.fillStyle = i % 2 ? '#ffffff' : '#ff5a3c'; x.fillRect(i * 16, 0, 16, 8); }
+    return (_chuteTex = new T.CanvasTexture(c));
   }
   function makeMeteor() {
     const g = new T.Group();
@@ -454,6 +520,10 @@
           case 'break': this.noise(0.25, 0.35 * v, 1800, 'bandpass'); break;
           case 'whoosh': this.noise(0.12, 0.25 * v, 2500, 'highpass'); break;
           case 'zap': this.tone(900, 120, 0.25, 'sawtooth', 0.12 * v); break;
+          case 'rocket': this.noise(0.5, 0.5 * v, 900, 'bandpass'); this.tone(120, 520, 0.35, 'sawtooth', 0.07 * v); break;
+          case 'drop': this.tone(1200, 500, 0.5, 'sine', 0.08 * v); this.tone(600, 600, 0.12, 'triangle', 0.1 * v, 0.5); this.tone(900, 900, 0.16, 'triangle', 0.1 * v, 0.62); break;
+          case 'streak': [392, 523, 659, 880].forEach((f, i) => this.tone(f, f * 1.02, 0.14, 'square', 0.07 * v, i * 0.06)); break;
+          case 'final': this.tone(220, 55, 1.4, 'sawtooth', 0.12 * v); this.noise(1.2, 0.5 * v, 300); break;
           case 'place': this.tone(320, 300, 0.08, 'triangle', 0.25 * v); break;
           case 'pick': this.tone(660, 990, 0.1, 'triangle', 0.2 * v); this.tone(990, 1320, 0.12, 'triangle', 0.18 * v, 0.08); break;
           case 'die': this.tone(500, 60, 0.7, 'sawtooth', 0.15 * v); this.noise(0.5, 0.3 * v, 700); break;
@@ -590,7 +660,7 @@
         }
         for (const id of [...this.pm.keys()]) if (!seen.has(id)) this.pm.delete(id);
         st.players = [...this.pm.values()];
-        st.items = m.i.map(a => ({ id: a[0], t: S.ITEMS[a[1]], x: a[2], y: a[3], z: a[4] }));
+        st.items = m.i.map(a => ({ id: a[0], t: S.ITEMS[a[1]], x: a[2], y: a[3], z: a[4], fall: a[5] ? 1 : 0 }));
         st.proj = m.b.map(a => ({ id: a[0], x: a[1], y: a[2], z: a[3], k: a[4] ? 'meteor' : 'bomb' }));
         st.traps = (m.tr || []).map(a => ({ id: a[0], x: a[1], y: a[2], z: a[3] }));
         for (const e of m.e || []) {
@@ -637,7 +707,7 @@
       const tx = s.sx + s.vx * lead, ty = s.sy + s.vy * lead, tz = s.sz + s.vz * lead;
       const err = Math.hypot(tx - P.x, ty - P.y, tz - P.z);
       if (err > 4) { P.x = tx; P.y = ty; P.z = tz; }
-      else { const k = Math.min(1, dt * (P.kb > 0 ? 8 : 2.5)); P.x += (tx - P.x) * k; P.z += (tz - P.z) * k; if (err > 0.6) P.y += (ty - P.y) * k; }
+      else { const k = Math.min(1, dt * (P.kb > 0 ? 8 : 2.5)); P.x += (tx - P.x) * k; P.z += (tz - P.z) * k; if (err > 0.6) P.y = Math.max(P.y + (ty - P.y) * k, Math.min(P.y, s.sy)); }
       s.rx = P.x; s.ry = P.y; s.rz = P.z; s.yaw = P.yaw; s.vx = P.vx; s.vy = P.vy; s.vz = P.vz;
       s.flags = (s.flags & ~(2 | 32 | 64 | 128)) | (P.ground ? 2 : 0) | (P.dashT > 0 ? 32 : 0) | (P.dive ? 64 : 0) | (P.pound ? 128 : 0);
       s.dashCd = Math.max(0, P.dashCd || 0);
@@ -833,7 +903,7 @@
   function handleEvent(e) {
     const att = mode !== 'attract';
     switch (e.t) {
-      case 'round': rebuildBlocks(world.blocks); $('feed').innerHTML = ''; $('results').hidden = true; resultsT = -1; finalShown = false;
+      case 'round': rebuildBlocks(world.blocks); makeBeacons(world.blocks); slowT = 0; $('feed').innerHTML = ''; $('results').hidden = true; resultsT = -1; finalShown = false;
         for (const [, m] of itemMeshes) scene.remove(m); itemMeshes.clear();
         for (const [, m] of trapMeshes) scene.remove(m); trapMeshes.clear();
         if (att) { const md = S.MODS[world.mod] || S.MODS.none; banner(S.MAPS[world.mapIdx], world.mod && world.mod !== 'none' ? `Modifier: ${md.name} · ${md.tip}` : 'Get ready to climb'); }
@@ -870,6 +940,14 @@
         } else if (e.tool === 'bomb' || e.tool === 'punch' || e.tool === 'hammer') Snd.play('whoosh', v);
         else if (e.tool === 'drill') { burst(e.x + e.dx * 1.2, e.y + e.dy * 1.2, e.z + e.dz * 1.2, 8, 0x9ad1ff, 3, 0.1, 1); }
         else if (e.tool === 'banana') Snd.play('place', v);
+        else if (e.tool === 'rocket') {
+          Snd.play('rocket', e.id === myId ? 1 : v);
+          ring(e.x, e.y - 1.4, e.z, 0xff7a2a, 0.3, 2.2, 0.4);
+          for (let i = 0; i < 26; i++) sparks.spawn(e.x + (Math.random() - 0.5) * 0.3, e.y - 1.2, e.z + (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 3, -4 - Math.random() * 6, (Math.random() - 0.5) * 3, 0.15 + Math.random() * 0.2, Math.random() < 0.5 ? 0xffb040 : 0xff5a20, 0.5, 0.3);
+          dust(e.x, e.y - 1.5, e.z, 10, 3, 0x9a8a88);
+          if (av) av.rocketT = 0.9;
+          if (e.id === myId) { fovKick = 1.2; shake = Math.max(shake, 0.15); if (mode === 'online' && net && net.pred) { const P = net.pred; P.vy = Math.max(P.vy, 0) * 0.3 + 15.5; P.ground = null; P.cut = true; P.pound = P.dive = false; P.airDash = false; P.coy = 0; } }
+        }
         break;
       }
       case 'die': {
@@ -888,11 +966,26 @@
         const k = lastKind[e.id], verbs = KO_VERB[k] || ['knocked'], verb = verbs[Math.floor(Math.random() * verbs.length)];
         feed(e.by ? `${nameTag(e.by)} ${verb} ${nameTag(e.id)} into the lava` : `${nameTag(e.id)} ${['melted', 'took a lava bath', 'became soup', 'got toasted'][e.id % 4]}`);
         if (e.by === myId && att) textPop(e.x, e.y + 3, e.z, 'KO!', '#ff5b14', 1.6);
+        if (e.s >= 2 && att) {
+          const w = ['', '', 'DOUBLE KO!', 'TRIPLE KO!', 'MEGA KO!'][Math.min(4, e.s)] || 'UNSTOPPABLE!';
+          announce(w, `${pName(e.by)} is on a roll`, '#ffc23d'); Snd.play('streak');
+        }
+        if (e.last && att) { slowT = 1.6; Snd.play('final'); shake = Math.max(shake, 0.6); announce('FINAL KO', '', '#ff5b14'); }
         if (e.id === myId && att) banner('You melted!', `${e.by ? `${verb[0].toUpperCase() + verb.slice(1)} by ${pName(e.by)}. ` : ''}You're a ghost now: fly around and click to BOO people`);
         delete lastKind[e.id];
         break;
       }
       case 'pick': { const q = posOf(e.id); if (q) ring(q.x, q.y - 0.8, q.z, TOOL_COL[e.item], 0.4, 1.4, 0.4); if (e.id === myId) { Snd.play('pick'); const t = S.TOOLS[e.item]; toast(t ? `${t.name}: ${t.tip}` : 'Jump boots: double jump for 12 s'); } break; }
+      case 'drop': {
+        const mine = e.id === myId;
+        if (att) {
+          if (mine) { toast(`Supply drop incoming: a ${S.TOOLS[e.item].name}! It's reserved for you for 6 s`); Snd.play('drop'); }
+          else feed(`Supply drop for ${nameTag(e.id)}`);
+          ring(e.x, e.y - 0.65, e.z, mine ? 0x6cf5d0 : 0xffc23d, 1.4, 0.6, 2.5);
+          if (mine) ring(e.x, e.y - 0.65, e.z, 0x6cf5d0, 0.5, 1.4, 1.2);
+        }
+        break;
+      }
       case 'go': if (att) { banner('The floor is lava!', 'Climb! Shift to dash, C to ground-pound'); Snd.play('go'); } break;
       case 'end': if (att) {
         const w = e.winner; if (w === myId) { banner('You win!', 'Last one standing'); Snd.play('win'); }
@@ -928,6 +1021,23 @@
   }
   const colorOf = id => { const p = findP(id); return p ? p.color : '#fff'; };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // summit beacons: tall light shafts over the gold blocks, so you always know where "up" ends
+  const beacons = [];
+  const beaconMat = new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, uniforms: { t: { value: 0 } },
+    vertexShader: 'varying vec2 vU;void main(){vU=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: 'uniform float t;varying vec2 vU;void main(){float a=(1.-vU.y)*(1.-vU.y)*(.55+.15*sin(vU.y*30.-t*4.));gl_FragColor=vec4(vec3(1.,.78,.3)*a,a);}' });
+  const beaconGeo = new T.CylinderGeometry(0.6, 1.4, 40, 16, 1, true); beaconGeo.translate(0, 20, 0);
+  function makeBeacons(blocks) {
+    for (const b of beacons) scene.remove(b); beacons.length = 0;
+    const golds = blocks.filter(b => b.t === 'gold').sort((a, b) => (b.y + b.hy) - (a.y + a.hy)).slice(0, 16);
+    for (const b of golds) { const m = new T.Mesh(beaconGeo, beaconMat); m.position.set(b.x, b.y + b.hy, b.z); m.scale.set(b.hx * 0.8, 1, b.hz * 0.8); m.renderOrder = 3; m.userData.b = b; scene.add(m); beacons.push(m); }
+  }
+  let slowT = 0, timeScale = 1;
+  function announce(title, sub, color) {
+    const a = $('announce'); if (!a) return;
+    a.innerHTML = `<b style="color:${color}">${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}`;
+    a.classList.remove('go'); void a.offsetWidth; a.classList.add('go');
+  }
   function feed(html) {
     const d = document.createElement('div'); d.innerHTML = html; const f = $('feed'); f.prepend(d);
     while (f.children.length > 5) f.lastChild.remove();
@@ -1272,6 +1382,12 @@
       // trails
       if (f.dash || f.dive) { const c = new T.Color(p.color).getHex(); for (let i = 0; i < 2; i++) sparks.spawn(x + (Math.random() - 0.5) * 0.5, y - 0.3 + Math.random() * 0.8, z + (Math.random() - 0.5) * 0.5, 0, 0.3, 0, 0.16, c, 0.35, 0); }
       if (f.pound) sparks.spawn(x, y + 0.6, z, 0, 2, 0, 0.14, 0xffffff, 0.25, 0);
+      if (av.rocketT > 0) {    // rocket exhaust
+        av.rocketT -= dt;
+        for (let i = 0; i < 3; i++) sparks.spawn(x + (Math.random() - 0.5) * 0.3, y - 0.9, z + (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 1.5, -3 - Math.random() * 3, (Math.random() - 0.5) * 1.5, 0.12 + Math.random() * 0.14, Math.random() < 0.4 ? 0xffe080 : 0xff6a20, 0.35, 0.2);
+        if (Math.random() < 0.5) puffs.spawn(x, y - 1, z, (Math.random() - 0.5), -1, (Math.random() - 0.5), 0.3, 0x8a7a78, 0.8, -0.03);
+      }
+      { const fl = av.tool.children[0] && av.tool.children[0].userData.flame; if (fl) { const k = av.rocketT > 0 ? 2.6 : 0.6 + Math.random() * 0.3; fl.scale.set(1, k, 1); } }
       if (grounded && sp > 6.5 && Math.random() < 0.3) dust(x, y - S.PH, z, 1, 1);
     }
     for (const [id, av] of avatars) if (!seen.has(id)) { scene.remove(av.g); avatars.delete(id); }
@@ -1279,7 +1395,22 @@
     const iseen = new Set();
     for (const it of world.items) {
       let m = itemMeshes.get(it.id); if (!m) { m = makeItem(it); itemMeshes.set(it.id, m); }
-      iseen.add(it.id); m.position.set(it.x, it.y + Math.sin(t * 2.5 + it.id) * 0.15, it.z); m.userData.spin.rotation.y = t * 2;
+      iseen.add(it.id);
+      const U = m.userData;
+      if (U.chute) {
+        if (it.fall) {
+          U.sy = U.sy === undefined ? it.y : U.sy + (it.y - U.sy) * Math.min(1, dt * 10);
+          m.position.set(it.x + Math.sin(t * 1.3 + it.id) * 0.15, U.sy, it.z); m.rotation.z = Math.sin(t * 1.7 + it.id) * 0.1; m.rotation.y += dt * 0.4;
+        } else if (!U.landed) {    // touchdown: the chute folds away and the tool pops out
+          U.landed = true; m.rotation.set(0, 0, 0); U.parts.forEach(o => o.visible = true);
+          const ch = U.chute, cr = U.crate; burst(it.x, it.y - 0.5, it.z, 14, 0xf0c66b, 4, 0.18, 2); dust(it.x, it.y - 0.7, it.z, 10, 3);
+          Snd.play('place', vol(it.x, it.y, it.z));
+          let k0 = 1; U.fold = () => { k0 -= dt * 2.5; ch.scale.setScalar(Math.max(0.01, k0)); ch.position.y = (1 - k0) * 1.5; cr.scale.setScalar(Math.max(0.01, k0) * 0.8); if (k0 <= 0) { ch.visible = cr.visible = false; U.fold = null; } };
+        }
+        if (U.fold) U.fold();
+        if (!it.fall) { m.position.set(it.x, it.y + Math.sin(t * 2.5 + it.id) * 0.15, it.z); }
+      } else m.position.set(it.x, it.y + Math.sin(t * 2.5 + it.id) * 0.15, it.z);
+      U.spin.rotation.y = t * 2;
     }
     for (const [id, m] of itemMeshes) if (!iseen.has(id)) { scene.remove(m); itemMeshes.delete(id); }
     const bseen = new Set();
@@ -1297,13 +1428,15 @@
     }
     for (const [id, m] of trapMeshes) if (!tseen.has(id)) { scene.remove(m); trapMeshes.delete(id); }
     // moving lifts
-    for (const m of lifts) m.position.y = m.userData.b.y;
+    for (const m of lifts) { m.position.y = m.userData.b.y; moveBlock(m); }
     // crumbling blocks wobble
     for (const [id, tl] of shaking) {
       const m = blockMeshes.get(id); if (!m) { shaking.delete(id); continue; }
       const b = m.userData.b, k = Math.max(0, tl - dt); shaking.set(id, k);
       m.position.set(b.x + (Math.random() - 0.5) * 0.12, b.y + (Math.random() - 0.5) * 0.06, b.z + (Math.random() - 0.5) * 0.12);
+      moveBlock(m);
     }
+    for (const k in batches) batches[k].flush();
   }
 
   function camTarget() {
@@ -1440,7 +1573,7 @@
   // ---------------- main loop ----------------
   let last = performance.now(), hostLast = 0;
   function stepLocal(dt) {
-    acc += dt; const STEP = 1 / 60; let n = 0;
+    acc += dt * timeScale; const STEP = 1 / 60; let n = 0;
     const m = me();
     while (acc >= STEP && n < 12) {
       for (const p of sim.players) { p._px = p.x; p._py = p.y; p._pz = p.z; }
@@ -1464,6 +1597,9 @@
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    slowT = Math.max(0, slowT - dt); timeScale += ((slowT > 0.35 ? 0.28 : 1) - timeScale) * Math.min(1, dt * (slowT > 0.35 ? 12 : 3));
+    beaconMat.uniforms.t.value = now / 1000;
+    for (const b of beacons) { const bb = b.userData.b; b.visible = !bb.dead && (world && world.lava < bb.y + 2); }
     const paused = mode === 'solo' && (!$('pause').hidden || !$('setOv').hidden);
     let alpha = 1;
     if (mode === 'online' && net) {
@@ -1523,7 +1659,7 @@
   function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); Post.setSize(innerWidth, innerHeight); }
   addEventListener('resize', resize);
   applyQuality();
-  window.lavaDebug = { sim: () => sim, net: () => net, host: () => host, me, cam: () => ({ camYaw, camPitch, camActualDist, pos: camera.position.toArray().map(v => +v.toFixed(2)) }) };   // handy in the browser console
+  window.lavaDebug = { sim: () => sim, renderer, net: () => net, host: () => host, me, cam: () => ({ camYaw, camPitch, camActualDist, pos: camera.position.toArray().map(v => +v.toFixed(2)) }) };   // handy in the browser console
   startAttract();
   requestAnimationFrame(frame);
 })();
