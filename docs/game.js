@@ -246,22 +246,23 @@
   const pName = id => { const p = findP(id); return p ? p.name : 'Someone'; };
 
   function startAttract() {
-    mode = 'attract'; myId = 0; net && net.close(); net = null;
+    mode = 'attract'; myId = 0; leaveNet();
     sim = new S.Sim({ bots: 8 }); world = sim; acc = 0;
     $('menu').hidden = false; $('hud').hidden = true; $('touch').hidden = true; $('pause').hidden = true;
   }
   function startSolo() {
     Snd.init();
-    const name = ($('nm').value.trim() || 'Player').slice(0, 16); saveName(name);
-    net && net.close(); net = null;
+    const name = playerName();
+    leaveNet();
     sim = new S.Sim({ bots: +$('bots').value, map: +$('mapSel').value }); world = sim;
     myId = sim.addPlayer(name, false).id; mode = 'solo'; acc = 0;
     enterGame();
   }
   function startOnline() {
     Snd.init();
-    const name = ($('nm').value.trim() || 'Player').slice(0, 16); saveName(name);
-    sim = null; net = new Net(name); world = net.state; mode = 'online'; myId = 0;
+    const name = playerName();
+    leaveNet();
+    sim = null; net = new Net(name, wsLink()); world = net.state; mode = 'online'; myId = 0;
     rebuildBlocks([]);
     enterGame();
   }
@@ -275,21 +276,25 @@
 
   // ---------------- online client ----------------
   class Net {
-    constructor(name) {
+    constructor(name, link) {
       this.state = { phase: 'wait', timer: 0, lava: -3, mapIdx: 0, top: 54, winner: 0, blocks: [], items: [], proj: [], players: [] };
       this.pm = new Map(); this.evq = []; this.rtt = 80; this.sendT = 0; this.pingT = 0; this.snapMe = true; this.lastHitN = -1;
       this.pred = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, ground: null, input: {}, boots: 0, kb: 0, dbl: false, jumpHeld: false };
-      const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
-      this.ws = new WebSocket(url);
-      this.ws.onopen = () => this.send({ type: 'join', name });
-      this.ws.onmessage = ev => { try { this.onMsg(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
-      this.ws.onclose = () => { if (net === this) { banner('Disconnected', 'The server closed the connection'); setTimeout(() => net === this && startAttract(), 2500); } };
+      this.link = link; this.opened = false;
+      link.onopen = () => { this.opened = true; this.send({ type: 'join', name }); };
+      link.onmsg = m => { try { this.onMsg(m); } catch (e) { console.error(e); } };
+      link.onclose = why => {
+        if (net !== this) return;
+        if (!this.opened) { startAttract(); menuStatus(why || 'Could not connect to that room.', true); return; }
+        banner('Disconnected', why || 'The host left or the connection dropped'); setTimeout(() => net === this && startAttract(), 2500);
+      };
     }
-    send(o) { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
-    close() { try { this.ws.close(); } catch (e) { } }
+    send(o) { this.link.send(o); }
+    close() { this.link.close(); }
     onMsg(m) {
-      const st = this.state;
-      if (m.type === 'welcome') { myId = m.id; this.roster(m.roster); }
+      const st = this.state; this.got = this.got || {}; this.got[m.type] = (this.got[m.type] || 0) + 1;
+      if (m.type === 'welcome') { myId = m.id; this.roster(m.roster); if (m.room) setRoomChip(m.room); if (m.phase === 'play') banner('Round in progress', 'You join in next round · click to spectate'); }
+      else if (m.type === 'full') { this.opened = false; this.link.onclose('That room is full.'); }
       else if (m.type === 'round') {
         st.blocks = m.blocks; st.mapIdx = m.map; st.top = m.top; st.items = []; st.proj = [];
         this.snapMe = true; this.evq.push({ t: 'round' });
@@ -350,6 +355,166 @@
       s.rx = P.x; s.ry = P.y; s.rz = P.z; s.yaw = P.yaw;
     }
   }
+  // ---------------- transports ----------------
+  function wsLink() {
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    const L = { send: o => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); }, close: () => { try { ws.close(); } catch (e) { } } };
+    ws.onopen = () => L.onopen && L.onopen();
+    ws.onmessage = e => { try { L.onmsg(JSON.parse(e.data)); } catch (err) { } };
+    ws.onclose = () => L.onclose && L.onclose();
+    return L;
+  }
+  // Peer-to-peer rooms: the host's browser runs the arena; PeerJS's free public service only introduces players.
+  const PREFIX = 'lavaroyale-v1-', PUB_SLOTS = 16, MAX_HUMANS = 12;
+  const SITE = 'https://ashwinjecku27.github.io/lava-royale/';
+  const PEER_OPTS = Object.assign({ debug: 0, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }] } }, window.LAVA_PEER_OPTS || {});
+  function makePeer(id) {
+    return new Promise((res, rej) => {
+      if (!window.Peer) return rej({ type: 'no-lib' });
+      let p; try { p = id ? new Peer(id, PEER_OPTS) : new Peer(PEER_OPTS); } catch (e) { return rej(e); }
+      const to = setTimeout(() => { rej({ type: 'timeout' }); p.destroy(); }, 12000);
+      p.on('open', () => { clearTimeout(to); res(p); });
+      p.on('error', e => { clearTimeout(to); rej(e); });
+    });
+  }
+  const netErr = e => e && e.type === 'unavailable-id' ? 'That room code is taken.' : e && e.type === 'peer-unavailable' ? 'No room with that code. Check the code, or the host may have left.'
+    : `Couldn't reach the matchmaking service.${location.href.startsWith(SITE) ? ' Check your connection.' : ' Play online at ' + SITE}`;
+  function peerLink(peer, id, name) {
+    const L = { send: o => { if (conn.open) conn.send(o); }, close: () => { try { conn.close(); } catch (e) { } try { peer.destroy(); } catch (e) { } } };
+    const conn = peer.connect(id, { reliable: true, metadata: { name } });
+    let done = false;
+    const fail = why => { if (done) return; done = true; L.close(); L.onclose && L.onclose(why); };
+    const to = setTimeout(() => !conn.open && fail("Couldn't connect to that room. The host's network may block direct connections."), 15000);
+    conn.on('open', () => { clearTimeout(to); L.onopen && L.onopen(); });
+    conn.on('data', m => L.onmsg && L.onmsg(m));
+    conn.on('close', () => fail());
+    conn.on('error', () => fail());
+    peer.on('error', e => { if (e.type === 'peer-unavailable') fail(netErr(e)); });
+    return L;
+  }
+  class Host {
+    constructor(sim, peer, code, isPublic, roomName) {
+      Object.assign(this, { sim, peer, code, isPublic, roomName, conns: new Set(), pending: [], rosterDirty: true, tick: 0 });
+      peer.on('connection', c => this.accept(c));
+      peer.on('disconnected', () => { if (host === this) setTimeout(() => { try { peer.reconnect(); } catch (e) { } }, 1500); });
+    }
+    info() { return { type: 'info', name: this.roomName, players: this.sim.players.filter(p => !p.bot).length, max: MAX_HUMANS, map: S.MAPS[this.sim.mapIdx], phase: this.sim.phase }; }
+    roundMsg() { return { type: 'round', map: this.sim.mapIdx, top: this.sim.top, blocks: this.sim.blocks.filter(b => !b.dead).map(b => ({ id: b.id, x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, t: b.t })) }; }
+    accept(c) {
+      if (c.metadata && c.metadata.probe) { c.on('open', () => { c.send(this.info()); setTimeout(() => c.close(), 2000); }); return; }
+      c.on('data', m => this.onMsg(c, m));
+      c.on('close', () => this.drop(c)); c.on('error', () => this.drop(c));
+    }
+    onMsg(c, m) {
+      if (!m || typeof m !== 'object') return;
+      const sim = this.sim;
+      if (m.type === 'join' && !c.player) {
+        if (sim.players.filter(p => !p.bot).length >= MAX_HUMANS) { c.send({ type: 'full' }); return setTimeout(() => c.close(), 500); }
+        const name = String(m.name || 'Player').replace(/[^\p{L}\p{N} _\-.]/gu, '').trim().slice(0, 16) || 'Player';
+        c.player = sim.addPlayer(name, false); this.conns.add(c);
+        const bot = sim.players.find(p => p.bot && !p.alive);
+        if (bot && sim.players.length > Math.max(sim.botTarget, 2)) sim.removePlayer(bot.id);
+        c.send({ type: 'welcome', id: c.player.id, roster: sim.roster(), room: this.code, phase: sim.phase });
+        c.send(this.roundMsg());
+        feed(`<b style="color:${esc(c.player.color)}">${esc(name)}</b> joined the room`);
+      } else if (m.type === 'in' && c.player) {
+        const i = c.player.input, num = (v, lo, hi) => { v = +v; return Number.isFinite(v) ? clamp(v, lo, hi) : 0; };
+        i.mx = num(m.mx, -1, 1); i.mz = num(m.mz, -1, 1); i.yaw = num(m.yaw, -1e4, 1e4); i.pitch = num(m.pitch, -1.6, 1.6); i.jump = !!m.jump; i.use = !!m.use;
+      } else if (m.type === 'ping') c.send({ type: 'pong', t: m.t });
+    }
+    drop(c) {
+      if (!this.conns.has(c)) return;
+      this.conns.delete(c);
+      if (c.player) { this.sim.removePlayer(c.player.id); feed(`<b>${esc(c.player.name)}</b> left the room`); }
+    }
+    broadcast(o) { for (const c of this.conns) if (c.open) { try { c.send(o); } catch (e) { } } }
+    afterStep(events) {
+      for (const e of events) {
+        if (e.t === 'round') { this.pending = []; this.broadcast(this.roundMsg()); }
+        else if (e.t === 'roster') this.rosterDirty = true;
+        else this.pending.push(e);
+      }
+      if (++this.tick % 3) return;
+      const snap = this.sim.snapshot(); snap.type = 'snap'; snap.e = this.pending; this.pending = [];
+      if (this.rosterDirty) { snap.r = this.sim.roster(); this.rosterDirty = false; }
+      if (this.conns.size) this.broadcast(snap);
+    }
+    close() { for (const c of this.conns) { try { c.close(); } catch (e) { } } try { this.peer.destroy(); } catch (e) { } }
+  }
+  let host = null;
+  const CODE_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  async function startHost() {
+    Snd.init();
+    const name = playerName(), isPublic = $('pubRoom').checked;
+    menuStatus('Opening your room…'); setBusy(true);
+    let peer = null, code = '';
+    try {
+      if (isPublic) {
+        for (let n = 1; n <= PUB_SLOTS && !peer; n++) {
+          try { peer = await makePeer(PREFIX + 'pub' + n); code = 'PUB' + n; } catch (e) { if (e.type !== 'unavailable-id') throw e; }
+        }
+        if (!peer) throw { type: 'full-list' };
+      } else {
+        for (let k = 0; k < 4 && !peer; k++) {
+          code = Array.from({ length: 5 }, () => CODE_CH[Math.floor(Math.random() * CODE_CH.length)]).join('');
+          try { peer = await makePeer(PREFIX + code.toLowerCase()); } catch (e) { if (e.type !== 'unavailable-id') throw e; }
+        }
+        if (!peer) throw { type: 'timeout' };
+      }
+    } catch (e) {
+      setBusy(false); menuStatus(e.type === 'full-list' ? 'All public room slots are busy. Host a private room instead.' : netErr(e), true); return;
+    }
+    setBusy(false); menuStatus('');
+    leaveNet();
+    sim = new S.Sim({ bots: +$('bots').value, map: +$('mapSel').value }); world = sim;
+    myId = sim.addPlayer(name, false).id; mode = 'host'; acc = 0; hostLast = performance.now();
+    host = new Host(sim, peer, code, isPublic, `${name}'s room`);
+    setRoomChip(code);
+    enterGame();
+    banner(`Room ${code}`, 'Share the invite link so friends can join');
+  }
+  async function joinRoom(codeIn) {
+    Snd.init();
+    const code = String(codeIn || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!code) { menuStatus('Type a room code first.', true); $('code').focus(); return; }
+    menuStatus(`Joining room ${code}…`); setBusy(true);
+    let peer;
+    try { peer = await makePeer(); } catch (e) { setBusy(false); menuStatus(netErr(e), true); return; }
+    setBusy(false);
+    leaveNet();
+    const link = peerLink(peer, PREFIX + code.toLowerCase(), playerName());
+    sim = null; net = new Net(playerName(), link); world = net.state; mode = 'online'; myId = 0;
+    rebuildBlocks([]); setRoomChip(code);
+    enterGame();
+    banner('Connecting…', `Room ${code}`);
+  }
+  async function browseRooms() {
+    const list = $('rooms'); $('bRefresh').disabled = true;
+    list.innerHTML = '<p class="note">Looking for public rooms…</p>';
+    let peer;
+    try { peer = await makePeer(); } catch (e) { list.innerHTML = `<p class="note">${esc(netErr(e))}</p>`; $('bRefresh').disabled = false; return; }
+    const found = new Map();
+    const render = final => {
+      const rows = [...found.values()].sort((a, b) => b.players - a.players);
+      list.innerHTML = rows.length ? rows.map(r => `<div class="room"><div><b>${esc(r.name)}</b><small>${esc(r.map)} · ${r.players | 0}/${r.max | 0} players</small></div><button data-code="${esc(r.code)}"${r.players >= r.max ? ' disabled' : ''}>Join</button></div>`).join('')
+        : `<p class="note">${final ? 'No public rooms right now. Host one and invite friends!' : 'Looking for public rooms…'}</p>`;
+    };
+    for (let n = 1; n <= PUB_SLOTS; n++) {
+      const c = peer.connect(PREFIX + 'pub' + n, { metadata: { probe: true } });
+      c.on('data', m => { if (m && m.type === 'info') { found.set(n, Object.assign(m, { code: 'PUB' + n })); render(false); } try { c.close(); } catch (e) { } });
+    }
+    setTimeout(() => { try { peer.destroy(); } catch (e) { } render(true); $('bRefresh').disabled = false; }, 6000);
+  }
+  function leaveNet() { if (net) { const n = net; net = null; n.close(); } if (host) { const h = host; host = null; h.close(); } setRoomChip(''); }
+  function playerName() { const n = ($('nm').value.trim() || 'Player').slice(0, 16); saveName(n); return n; }
+  function menuStatus(t, bad) { const el = $('status'); el.textContent = t; el.classList.toggle('bad', !!bad); }
+  function setBusy(b) { for (const id of ['bSolo', 'bHost', 'bJoin']) $(id).disabled = b; }
+  function inviteUrl(code) { return (location.href.startsWith('http') ? location.origin + location.pathname : SITE) + '?room=' + encodeURIComponent(code); }
+  function setRoomChip(code) {
+    $('roomChip').hidden = !code;
+    if (code) { $('roomCode').textContent = code; $('bCopy').textContent = 'Copy invite link'; }
+  }
+
   function lerpAng(a, b, k) { let d = b - a; while (d > Math.PI) d -= 6.2832; while (d < -Math.PI) d += 6.2832; return a + d * k; }
 
   // ---------------- events → effects ----------------
@@ -472,6 +637,20 @@
   }
   $('bSolo').onclick = startSolo;
   $('bOnline').onclick = startOnline;
+  $('bHost').onclick = startHost;
+  $('bJoin').onclick = () => joinRoom($('code').value);
+  $('code').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom($('code').value); });
+  $('bRefresh').onclick = browseRooms;
+  $('rooms').addEventListener('click', e => { const b = e.target.closest('button[data-code]'); if (b) joinRoom(b.dataset.code); });
+  $('bCopy').onclick = () => {
+    const url = inviteUrl($('roomCode').textContent);
+    const ok = () => { $('bCopy').textContent = 'Link copied!'; setTimeout(() => $('bCopy').textContent = 'Copy invite link', 2000); };
+    try { navigator.clipboard.writeText(url).then(ok, () => prompt0(url)); } catch (e) { prompt0(url); }
+  };
+  const prompt0 = url => { $('bCopy').textContent = url; };
+  { const q = new URLSearchParams(location.search).get('room');
+    if (q) { $('code').value = q.toUpperCase(); menuStatus(`You're invited to room ${q.toUpperCase()}. Pick a name and press Join.`); $('bJoin').classList.add('go'); } }
+  setTimeout(browseRooms, 600);
   $('bResume').onclick = () => { $('pause').hidden = true; if (!isTouch) tryLock(); };
   $('bQuit').onclick = () => { try { document.exitPointerLock(); } catch (e) { } startAttract(); };
   $('bLeave').onclick = () => { try { document.exitPointerLock(); } catch (e) { } startAttract(); };
@@ -481,9 +660,9 @@
 
   // Online is offered only when this page is served by the game server.
   fetch('api/ping').then(r => r.ok ? r.json() : null).then(j => {
-    if (j && j.lava) { $('bOnline').disabled = false; $('onlineNote').textContent = `Server online · ${j.humans} player${j.humans === 1 ? '' : 's'} in the arena`; }
+    if (j && j.lava) { $('bOnline').hidden = false; $('bOnline').disabled = false; $('onlineNote').hidden = false; $('onlineNote').textContent = `Server online · ${j.humans} player${j.humans === 1 ? '' : 's'} in the arena`; }
     else throw 0;
-  }).catch(() => { $('onlineNote').innerHTML = 'Online play needs the game server: run <code>npm start</code> and open its address.'; });
+  }).catch(() => { });
 
   function readInput() {
     let kx = 0, kz = 0;
@@ -646,7 +825,30 @@
   }
 
   // ---------------- main loop ----------------
-  let last = performance.now();
+  let last = performance.now(), hostLast = 0;
+  function stepLocal(dt) {
+    acc += dt; const STEP = 1 / 60; let n = 0;
+    const m = me();
+    while (acc >= STEP && n < 12) {
+      for (const p of sim.players) { p._px = p.x; p._py = p.y; p._pz = p.z; }
+      if (m) { m.input = readInput(); useLatch = false; }
+      sim.step(STEP); acc -= STEP; n++;
+      if (m && m.jumped) Snd.play('jump', 0.7);
+      const ev = sim.events.splice(0);
+      if (host) host.afterStep(ev);
+      for (const e of ev) handleEvent(e);
+    }
+    if (n === 12) acc = 0;
+  }
+  function hostStep() {
+    if (mode !== 'host' || !sim) return;
+    const now = performance.now(), dt = Math.min(0.2, (now - hostLast) / 1000); hostLast = now;
+    stepLocal(dt);
+  }
+  try {   // browsers throttle timers in hidden tabs, but not in workers
+    const w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),16)'], { type: 'text/javascript' })));
+    w.onmessage = hostStep;
+  } catch (e) { setInterval(hostStep, 16); }
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -656,18 +858,10 @@
       net.update(dt, readInput());
       world = net.state;
       for (const e of net.evq.splice(0)) handleEvent(e);
+    } else if (mode === 'host') {
+      hostStep(); alpha = acc * 60;
     } else if (sim && !paused) {
-      acc += dt; const STEP = 1 / 60; let n = 0;
-      const m = me();
-      while (acc >= STEP && n < 6) {
-        for (const p of sim.players) { p._px = p.x; p._py = p.y; p._pz = p.z; }
-        if (m) { m.input = readInput(); useLatch = false; }
-        sim.step(STEP); acc -= STEP; n++;
-        if (m && m.jumped) Snd.play('jump', 0.7);
-        for (const e of sim.events.splice(0)) handleEvent(e);
-      }
-      if (n === 6) acc = 0;
-      alpha = acc / STEP;
+      stepLocal(dt); alpha = acc * 60;
     }
     if (!world) return;
     syncScene(dt, alpha);
@@ -697,7 +891,7 @@
   }
   function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
   addEventListener('resize', resize); resize();
-  window.lavaDebug = { sim: () => sim, me, cam: () => ({ camYaw, camPitch, camActualDist, pos: camera.position.toArray().map(v => +v.toFixed(2)) }) };   // handy in the browser console
+  window.lavaDebug = { sim: () => sim, net: () => net, host: () => host, me, cam: () => ({ camYaw, camPitch, camActualDist, pos: camera.position.toArray().map(v => +v.toFixed(2)) }) };   // handy in the browser console
   startAttract();
   requestAnimationFrame(frame);
 })();

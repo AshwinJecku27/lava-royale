@@ -2,26 +2,34 @@
 
 A 3D "floor is lava" battle royale. Lava rises from below while everyone climbs a tall map of floating blocks. Grab tools to break floors and knock rivals off. The last player still above the lava wins.
 
-- **Solo:** play against bots (3–11), entirely in the browser.
-- **Online:** a small Node server runs one shared arena. Friends join from their browsers, and bots fill the empty slots.
+**Play now: https://ashwinjecku27.github.io/lava-royale/** (nothing to install).
 
-## Run it
+- **Solo:** play against bots (3–11).
+- **Rooms:** press **Host a room** to get a room code and an invite link. Friends join by opening the link, typing the code, or picking your room from the **Public rooms** list. Bots fill the empty spots, and up to 12 people can play in one room.
+
+## How multiplayer works
+
+Rooms are peer-to-peer. The host's browser runs the arena, and other players connect straight to it over WebRTC. [PeerJS](https://peerjs.com)'s free public service only introduces players to each other, so there is no game server to run or pay for. Things to know:
+
+- If the host leaves, the room ends. Keep the host tab open (it keeps running in a background tab).
+- Players on a few strict networks (some offices and schools) can't connect directly. There's no relay server, so they won't be able to join.
+- Rooms ticked "List publicly" use codes `PUB1`–`PUB16`. Private rooms get a random 5-letter code.
+
+## Self-hosting (optional)
+
+`docs/` is a static site; GitHub Pages serves it straight from this repository. You can also run it with Node:
 
 ```bash
 npm install
 npm start
 ```
 
-Open http://localhost:3000. The terminal also prints a `http://192.168.x.x:3000` address that people on your Wi-Fi can open to join. For players outside your network, deploy the folder to any Node host that supports WebSockets (Render, Railway, Fly.io, a VPS). It also works behind a tunnel such as `cloudflared tunnel --url http://localhost:3000`.
-
-Options (environment variables):
+Open http://localhost:3000. This serves the game and also runs one always-on arena that anyone visiting your server can join with **Join this server's arena**. It also works offline on a LAN, because it serves its own copies of three.js and PeerJS.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `3000` | HTTP/WebSocket port |
-| `BOTS` | `7` | The arena is topped up with bots to this many players (`0` = humans only) |
-
-`public/` is a static site, so solo play also works from any static host. The "Play online" button only turns on when the page is served by `server.js`.
+| `BOTS` | `7` | The server arena is topped up with bots to this many players |
 
 ## Controls
 
@@ -55,6 +63,6 @@ Spiral Spire, Sky Islands, Scaffold City and Cube Cloud. Each round generates a 
 
 ## How it's built
 
-- `public/sim.js`: the whole game simulation: physics, tools, lava, rounds and bot AI. Bots pathfind over a jump graph of the map. The same file runs in the browser (solo) and on the server (online).
-- `public/game.js`: Three.js rendering, effects, sound, input, and the online client, which predicts your own movement locally and smooths other players.
-- `server.js`: static file server plus WebSocket arena. It simulates at 60 Hz and sends snapshots at 20 Hz.
+- `docs/sim.js`: the whole game simulation: physics, tools, lava, rounds and bot AI. Bots pathfind over a jump graph of the map. The same file runs in the browser (solo) and on the server (online).
+- `docs/game.js`: Three.js rendering, effects, sound and input; room hosting, joining and the public room list; and the online client, which predicts your own movement locally and smooths other players.
+- `server.js` (optional): static file server plus an always-on WebSocket arena. It simulates at 60 Hz and sends snapshots at 20 Hz.

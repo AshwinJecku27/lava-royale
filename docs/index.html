@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Lava Royale</title>
-<meta name="claude:search" content="A 3D floor-is-lava battle royale game. Climb towering maps of floating blocks while the lava rises, grab drills, bombs, hammers, blasters and builder blocks to break floors and knock rivals into the lava, and be the last one standing. Play solo against bots, or online with friends through the included game server.">
+<meta name="claude:search" content="A 3D floor-is-lava battle royale game. Climb towering maps of floating blocks while the lava rises, grab drills, bombs, hammers, blasters and builder blocks to break floors and knock rivals into the lava, and be the last one standing. Play solo against bots, or host and join online rooms with friends by code, invite link or public room list.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 <style>
@@ -29,7 +29,7 @@ label{font-weight:800;font-size:14px;color:var(--dim);display:block;margin:0 0 6
 
 /* menu */
 #menu{position:fixed;inset:0;display:flex;align-items:center;padding:max(4vw,16px);background:linear-gradient(90deg,rgba(23,11,16,.92) 0,rgba(23,11,16,.75) 38%,rgba(23,11,16,0) 70%)}
-.card{width:min(440px,100%);display:grid;gap:16px}
+.card{width:min(440px,100%);display:grid;gap:14px;max-height:100%;overflow-y:auto;padding-right:4px}
 h1{font:400 clamp(52px,8vw,86px)/.9 'Lilita One',sans-serif;margin:0;letter-spacing:.5px;color:var(--ash);text-shadow:0 4px 0 #8f2306,0 0 40px rgba(255,91,20,.6)}
 h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f2306}
 .lede{margin:0;color:var(--dim);font-size:17px;max-width:38ch}
@@ -40,6 +40,20 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 .keys{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--dim);margin:0;padding:0;list-style:none}
 .keys b{color:var(--ash);background:#0f070a;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px}
 #loading{font-size:14px;color:var(--ember)}
+.chk{display:flex;align-items:center;gap:8px;margin:0;font-size:15px;color:var(--ash);cursor:pointer}
+.chk input{width:20px;min-height:20px;height:20px;accent-color:var(--lava)}
+.join{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+.join input{text-transform:uppercase;letter-spacing:2px;font-weight:900}
+#status:empty{display:none}#status.bad{color:#ff9a7a}
+.rhead{display:flex;justify-content:space-between;align-items:center;font-weight:900;margin-top:4px}
+.rhead button{min-height:36px;font-size:14px;padding:0 12px}
+#rooms{display:grid;gap:8px}
+.room{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bas2);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px}
+.room small{display:block;color:var(--dim);font-size:13px}
+.room button{min-height:40px}
+#roomChip{position:absolute;left:16px;top:96px;display:flex;align-items:center;gap:10px;pointer-events:auto;background:rgba(23,11,16,.75);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 12px;font-size:14px}
+#roomChip b{color:var(--ember);letter-spacing:1px}
+#roomChip button{min-height:36px;font-size:13px;padding:0 10px;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* hud */
 #hud{position:fixed;inset:0;pointer-events:none;font-weight:800}
@@ -108,9 +122,14 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
     </div>
     <div class="btns">
       <button class="go" id="bSolo">Play vs bots</button>
-      <button id="bOnline" disabled>Play online</button>
+      <div class="row"><button id="bHost">Host a room</button><label class="chk"><input type="checkbox" id="pubRoom" checked> List publicly</label></div>
+      <div class="join"><input id="code" maxlength="8" placeholder="Room code" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="bJoin">Join</button></div>
+      <button id="bOnline" hidden disabled>Join this server's arena</button>
     </div>
-    <p class="note" id="onlineNote">Checking for a game server…</p>
+    <p class="note" id="status" role="status"></p>
+    <p class="note" id="onlineNote" hidden></p>
+    <div class="rhead"><span>Public rooms</span><button id="bRefresh">Refresh</button></div>
+    <div id="rooms"></div>
     <ul class="keys">
       <li><b>WASD</b> move</li><li><b>Mouse</b> look</li><li><b>Space</b> jump</li><li><b>Click</b>/<b>F</b> use tool</li><li><b>Tab</b> scores</li><li><b>M</b> mute</li>
     </ul>
@@ -120,6 +139,7 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 
 <div id="hud" hidden>
   <div class="tl"><div class="map" id="hMap">Spiral Spire</div><div class="sub" id="hAlive"></div><div class="sub" id="hLava"></div></div>
+  <div id="roomChip" hidden>Room <b id="roomCode"></b><button id="bCopy">Copy invite link</button></div>
   <div class="tr"><button id="bScores">Scores</button><button id="bMute">Sound on</button><button id="bLeave">Leave</button></div>
   <div id="feed"></div>
   <div id="banner"></div>
@@ -142,6 +162,8 @@ h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>window.THREE || document.write('<script src="vendor/three.min.js"><\/script>')</script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>window.Peer || document.write('<script src="vendor/peerjs.min.js"><\/script>')</script>
 <script src="sim.js"></script>
 <script src="game.js"></script>
 </body>

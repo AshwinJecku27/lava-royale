@@ -5,12 +5,12 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
-const Lava = require('./public/sim.js');
+const Lava = require('./docs/sim.js');
 
 const PORT = +process.env.PORT || 3000;
 const BOTS = process.env.BOTS === undefined ? 7 : +process.env.BOTS;   // arena is topped up to this many players with bots
 const MAX_HUMANS = 12;
-const PUB = path.join(__dirname, 'public');
+const PUB = path.join(__dirname, 'docs');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
 
 const sim = new Lava.Sim({ bots: BOTS });
@@ -22,8 +22,9 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ lava: true, humans: sim.players.filter(p => !p.bot).length }));
   }
-  if (url === '/vendor/three.min.js') {   // offline fallback when the CDN is unreachable
-    return fs.readFile(path.join(__dirname, 'node_modules/three/build/three.min.js'), (err, data) => {
+  const vendor = { '/vendor/three.min.js': 'node_modules/three/build/three.min.js', '/vendor/peerjs.min.js': 'node_modules/peerjs/dist/peerjs.min.js' }[url];
+  if (vendor) {   // offline fallbacks when a CDN is unreachable
+    return fs.readFile(path.join(__dirname, vendor), (err, data) => {
       if (err) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'content-type': TYPES['.js'] }); res.end(data);
     });
