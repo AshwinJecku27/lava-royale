@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Lava Royale</title>
+<meta name="claude:search" content="A 3D floor-is-lava battle royale game. Climb towering maps of floating blocks while the lava rises, grab drills, bombs, hammers, blasters and builder blocks to break floors and knock rivals into the lava, and be the last one standing. Play solo against bots, or online with friends through the included game server.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: loud, playful arcade; short punchy words
+   IDEA: a volcano arcade cabinet; the live arena is the screen, chrome is cooled basalt
+   PICTURE: the 3D arena itself, with bots already climbing behind the menu
+   COLOUR and TYPE: basalt #170b10, lava #ff5b14, ember #ffc23d, ash #fff4ea; Lilita One titles, Nunito text
+   LAYOUT: full-bleed canvas, HUD pinned to corners, menu card on the left; stacks on phones */
+:root{color-scheme:dark;--bas:#170b10;--bas2:#25131a;--lava:#ff5b14;--ember:#ffc23d;--ash:#fff4ea;--dim:#c9aeb0;--line:rgba(255,190,150,.18)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bas);color:var(--ash);font:16px/1.45 Nunito,system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+[hidden]{display:none!important}
+button{font:800 16px/1 Nunito,sans-serif;color:var(--ash);background:var(--bas2);border:2px solid var(--line);border-radius:12px;min-height:44px;padding:0 18px;cursor:pointer}
+button:hover{border-color:var(--ember)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--ember);outline-offset:2px}
+button.go{background:linear-gradient(180deg,#ff8a2a,#e8400c);border-color:#ffb27a;color:#fff;font-size:20px;min-height:54px;box-shadow:0 6px 0 #8f2306,0 10px 30px rgba(255,90,20,.45)}
+button.go:active{transform:translateY(3px);box-shadow:0 3px 0 #8f2306}
+button:disabled{opacity:.45;cursor:not-allowed}
+input,select{font:700 16px Nunito,sans-serif;color:var(--ash);background:#0f070a;border:2px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+label{font-weight:800;font-size:14px;color:var(--dim);display:block;margin:0 0 6px}
+
+/* menu */
+#menu{position:fixed;inset:0;display:flex;align-items:center;padding:max(4vw,16px);background:linear-gradient(90deg,rgba(23,11,16,.92) 0,rgba(23,11,16,.75) 38%,rgba(23,11,16,0) 70%)}
+.card{width:min(440px,100%);display:grid;gap:16px}
+h1{font:400 clamp(52px,8vw,86px)/.9 'Lilita One',sans-serif;margin:0;letter-spacing:.5px;color:var(--ash);text-shadow:0 4px 0 #8f2306,0 0 40px rgba(255,91,20,.6)}
+h1 span{display:block;color:var(--ember);font-size:.55em;text-shadow:0 3px 0 #8f2306}
+.lede{margin:0;color:var(--dim);font-size:17px;max-width:38ch}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.btns{display:grid;gap:10px}
+.note{font-size:13px;color:var(--dim);margin:0}
+.note code{color:var(--ember)}
+.keys{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--dim);margin:0;padding:0;list-style:none}
+.keys b{color:var(--ash);background:#0f070a;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px}
+#loading{font-size:14px;color:var(--ember)}
+
+/* hud */
+#hud{position:fixed;inset:0;pointer-events:none;font-weight:800}
+.tl{position:absolute;left:16px;top:14px;display:grid;gap:4px;text-shadow:0 2px 4px rgba(0,0,0,.7)}
+.tl .map{font:400 24px 'Lilita One',sans-serif;color:var(--ember)}
+.tl .sub{font-size:14px;color:var(--ash)}
+.tr{position:absolute;right:16px;top:12px;display:flex;gap:8px;pointer-events:auto}
+.tr button{min-height:40px;padding:0 12px;font-size:14px;background:rgba(23,11,16,.7)}
+#feed{position:absolute;right:16px;top:64px;display:grid;gap:4px;justify-items:end;font-size:14px}
+#feed div{background:rgba(23,11,16,.72);padding:4px 10px;border-radius:8px;border-left:3px solid var(--lava);transition:opacity .6s}
+#banner{position:absolute;left:0;right:0;top:18%;text-align:center;font:400 clamp(34px,6vw,64px)/1 'Lilita One',sans-serif;color:var(--ash);text-shadow:0 4px 0 #8f2306,0 0 30px rgba(255,91,20,.8);transition:opacity .3s}
+#banner small{display:block;font:800 18px Nunito,sans-serif;margin-top:10px;text-shadow:0 2px 4px #000}
+#cross{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px}
+#cross:before,#cross:after{content:"";position:absolute;background:#fff;box-shadow:0 0 3px #000;border-radius:2px}
+#cross:before{left:10px;top:3px;width:2px;height:16px}#cross:after{top:10px;left:3px;height:2px;width:16px}
+#tool{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:12px;align-items:center;background:rgba(23,11,16,.8);border:2px solid var(--line);border-radius:16px;padding:10px 16px;max-width:calc(100vw - 32px)}
+#tool .ic{width:42px;height:42px;border-radius:10px;flex:none;display:grid;place-items:center;font:400 22px 'Lilita One',sans-serif;color:#170b10}
+#tool .nm{font-size:17px}#tool .tp{font-size:13px;color:var(--dim);font-weight:700}
+.pips{display:flex;gap:3px;margin-top:3px}.pips i{width:10px;height:6px;border-radius:3px;background:var(--ember)}
+#boots{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);font-size:14px;color:#e2b8ff;text-shadow:0 2px 3px #000}
+#meter{position:absolute;right:20px;top:50%;height:46vh;width:14px;transform:translateY(-50%);background:rgba(23,11,16,.7);border:2px solid var(--line);border-radius:9px}
+#meter .lv{position:absolute;left:0;right:0;bottom:0;border-radius:0 0 7px 7px;background:linear-gradient(0deg,#ff3d00,#ffb02e);box-shadow:0 0 14px #ff5b14}
+#meter .d{position:absolute;left:50%;width:8px;height:8px;margin:0 0 -4px -4px;border-radius:50%;border:1px solid rgba(0,0,0,.6)}
+#meter .d.me{width:14px;height:14px;margin:0 0 -7px -7px;border:2px solid #fff}
+#hint{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:rgba(23,11,16,.82);padding:8px 14px;border-radius:10px;font-size:14px;white-space:nowrap}
+#scores{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(23,11,16,.92);border:2px solid var(--line);border-radius:16px;padding:14px 18px;min-width:min(380px,92vw)}
+#scores table{width:100%;border-collapse:collapse;font-size:15px}
+#scores td,#scores th{padding:5px 8px;text-align:left}#scores th{color:var(--dim);font-size:13px}
+#scores td.n{text-align:right;font-variant-numeric:tabular-nums}
+.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
+
+/* overlays */
+.ov{position:fixed;inset:0;display:grid;place-items:center;background:rgba(15,7,10,.6)}
+.ov .card{background:var(--bas);border:2px solid var(--line);border-radius:18px;padding:22px;width:min(360px,92vw)}
+.ov h2{font:400 34px 'Lilita One',sans-serif;margin:0}
+
+/* touch */
+#touch{position:fixed;inset:0;pointer-events:none}
+#stick{position:absolute;left:28px;bottom:28px;width:130px;height:130px;border-radius:50%;background:rgba(255,244,234,.08);border:2px solid var(--line)}
+#knob{position:absolute;left:41px;top:41px;width:48px;height:48px;border-radius:50%;background:rgba(255,194,61,.5)}
+.tb{position:absolute;pointer-events:auto;width:76px;height:76px;border-radius:50%;font:400 18px 'Lilita One',sans-serif;background:rgba(23,11,16,.6);border:2px solid var(--ember)}
+#bJump{right:28px;bottom:40px}#bUse{right:120px;bottom:24px;border-color:var(--lava)}
+
+@media(max-width:600px){
+  #menu{align-items:flex-end;background:linear-gradient(0deg,rgba(23,11,16,.95) 0,rgba(23,11,16,.85) 60%,rgba(23,11,16,0) 100%)}
+  .keys{display:none}
+  #tool{bottom:auto;top:60px;padding:6px 10px}#tool .tp{display:none}
+  #meter{height:34vh;right:10px}
+  #feed{top:auto;bottom:180px;right:10px;font-size:12px}
+  #hint{display:none}
+}
+@media(prefers-reduced-motion:reduce){#banner{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="menu">
+  <div class="card">
+    <h1>Lava Royale<span>the floor is lava</span></h1>
+    <p class="lede">The lava is rising. Climb, grab tools, smash floors and shove rivals off. Last one standing wins.</p>
+    <div><label for="nm">Your name</label><input id="nm" maxlength="16" autocomplete="off" spellcheck="false" value="Player"></div>
+    <div class="row">
+      <div><label for="bots">Bots</label><select id="bots"><option>3</option><option>5</option><option selected>7</option><option>9</option><option>11</option></select></div>
+      <div><label for="mapSel">Map</label><select id="mapSel"><option value="-1">Rotate all</option><option value="0">Spiral Spire</option><option value="1">Sky Islands</option><option value="2">Scaffold City</option><option value="3">Cube Cloud</option></select></div>
+    </div>
+    <div class="btns">
+      <button class="go" id="bSolo">Play vs bots</button>
+      <button id="bOnline" disabled>Play online</button>
+    </div>
+    <p class="note" id="onlineNote">Checking for a game server…</p>
+    <ul class="keys">
+      <li><b>WASD</b> move</li><li><b>Mouse</b> look</li><li><b>Space</b> jump</li><li><b>Click</b>/<b>F</b> use tool</li><li><b>Tab</b> scores</li><li><b>M</b> mute</li>
+    </ul>
+    <div id="loading">Loading 3D engine…</div>
+  </div>
+</div>
+
+<div id="hud" hidden>
+  <div class="tl"><div class="map" id="hMap">Spiral Spire</div><div class="sub" id="hAlive"></div><div class="sub" id="hLava"></div></div>
+  <div class="tr"><button id="bScores">Scores</button><button id="bMute">Sound on</button><button id="bLeave">Leave</button></div>
+  <div id="feed"></div>
+  <div id="banner"></div>
+  <div id="cross"></div>
+  <div id="boots" hidden></div>
+  <div id="tool"><div class="ic" id="tIc">!</div><div><div class="nm" id="tNm">Fists</div><div class="pips" id="tPips"></div><div class="tp" id="tTp"></div></div></div>
+  <div id="meter"><div class="lv" id="mLv"></div><div id="mDots"></div></div>
+  <div id="hint">Click to lock the mouse · WASD move · Space jump · Click use</div>
+  <div id="scores" hidden><table><thead><tr><th>Player</th><th>Wins</th><th>KOs</th><th></th></tr></thead><tbody id="sBody"></tbody></table></div>
+</div>
+
+<div id="pause" class="ov" hidden>
+  <div class="card"><h2>Paused</h2><button class="go" id="bResume">Resume</button><button id="bQuit">Main menu</button></div>
+</div>
+
+<div id="touch" hidden>
+  <div id="stick"><div id="knob"></div></div>
+  <button class="tb" id="bUse">Use</button><button class="tb" id="bJump">Jump</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>window.THREE || document.write('<script src="vendor/three.min.js"><\/script>')</script>
+<script src="sim.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

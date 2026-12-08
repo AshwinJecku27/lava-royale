@@ -1,0 +1,16 @@
+{
+  "name": "lava-royale",
+  "version": "1.0.0",
+  "description": "3D floor-is-lava battle royale: climb as the lava rises, use tools to break floors and knock rivals off. Solo vs bots or online multiplayer.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "three": "0.128.0",
+    "ws": "^8.18.0"
+  }
+}
