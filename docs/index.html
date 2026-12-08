@@ -137,6 +137,9 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
 
 
 .tl .mod{font-size:13px;color:#170b10;background:var(--ember);border-radius:8px;padding:2px 8px;justify-self:start}
+.tl .mod.save{background:#6cf5d0;transition:background .3s,color .3s}.tl .mod.save.used{background:rgba(255,255,255,.14);color:rgba(255,244,234,.55)}
+#bSkip{position:absolute;left:50%;bottom:120px;transform:translateX(-50%);pointer-events:auto;min-height:44px;padding:0 18px;background:rgba(23,11,16,.8);font-size:15px}
+#bSkip kbd{font:800 12px Nunito,sans-serif;background:rgba(255,255,255,.15);border-radius:5px;padding:2px 6px;margin-left:6px}
 #banner.pop{animation:pop .35s cubic-bezier(.2,1.6,.4,1)}
 #announce{position:absolute;left:0;right:0;top:38%;text-align:center;pointer-events:none;opacity:0}
 #announce b{display:block;font:400 clamp(40px,8vw,92px)/1 'Lilita One',sans-serif;letter-spacing:2px;text-shadow:0 5px 0 #5a1200,0 0 40px rgba(255,140,40,.9)}
@@ -237,12 +240,13 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
 </div>
 
 <div id="hud" hidden>
-  <div class="tl"><div class="map" id="hMap">Spiral Spire</div><div class="mod" id="hMod" hidden></div><div class="sub" id="hAlive"></div><div class="sub" id="hLava"></div>
+  <div class="tl"><div class="map" id="hMap">Spiral Spire</div><div class="mod" id="hMod" hidden></div><div class="mod save" id="hSave" hidden></div><div class="sub" id="hAlive"></div><div class="sub" id="hLava"></div>
     <div id="roomChip" hidden>Room <b id="roomCode"></b><button id="bCopy">Copy invite link</button></div></div>
   <div class="tr"><button id="bScores">Scores</button><button id="bMute">Sound on</button><button id="bLeave">Leave</button></div>
   <div id="feed"></div>
   <div id="banner"></div>
   <div id="announce"></div>
+  <button id="bSkip" hidden>Skip to next round <kbd>N</kbd></button>
   <div id="cross"></div><div id="dashR" hidden></div><div id="toast"></div>
   <div id="boots" hidden></div>
   <div id="tool"><div class="ic" id="tIc">!</div><div><div class="nm" id="tNm">Fists</div><div class="pips" id="tPips"></div><div class="tp" id="tTp"></div></div></div>
@@ -259,7 +263,7 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
       <label class="s">Invert up/down<input type="checkbox" data-k="invert"></label>
       <label class="s">Auto camera (great on trackpads)<input type="checkbox" data-k="autoCam"></label>
       <label class="s">Aim assist<input type="checkbox" data-k="assist"></label>
-      <label class="s">Graphics<select data-k="quality"><option value="high">High</option><option value="low">Fast</option></select></label>
+      <label class="s">Graphics<select data-k="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Balanced</option><option value="low">Fast (old laptops)</option></select></label>
       <label class="s">Music<input type="range" data-k="music" min="0" max="1" step="0.05"></label>
       <label class="s">Sound effects<input type="range" data-k="sfx" min="0" max="1" step="0.05"></label>
     </div>
@@ -273,7 +277,7 @@ button.go.alt{background:linear-gradient(180deg,#ffd256,#f29a12);border-color:#f
       <label class="s">Invert up/down<input type="checkbox" data-k="invert"></label>
       <label class="s">Auto camera (great on trackpads)<input type="checkbox" data-k="autoCam"></label>
       <label class="s">Aim assist<input type="checkbox" data-k="assist"></label>
-      <label class="s">Graphics<select data-k="quality"><option value="high">High</option><option value="low">Fast</option></select></label>
+      <label class="s">Graphics<select data-k="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Balanced</option><option value="low">Fast (old laptops)</option></select></label>
       <label class="s">Music<input type="range" data-k="music" min="0" max="1" step="0.05"></label>
       <label class="s">Sound effects<input type="range" data-k="sfx" min="0" max="1" step="0.05"></label>
     </div>

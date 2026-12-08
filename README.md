@@ -68,6 +68,10 @@ Trackpad friendly: **Auto camera** swings the view behind you while you run, and
 | Rocket (3) | Blasts you straight up; works mid-air |
 | Jump boots | 12 s of higher jumps plus a double jump |
 
+**Forgiving by design:** your first lava dip each round is a free *Lava Bounce* that flings you back onto the nearest safe block. Grab a ledge with your belly and you pull yourself up. Clip a block edge with your head and you slide past it. Back-to-back hits knock you less, so you can't get juggled into the lava. Jump timing is lenient. Out of the round in solo? Press **N** to skip to the next one.
+
+**Runs on old laptops:** Graphics defaults to *Auto*. It picks a starting level from your GPU, then lowers resolution and effects whenever frames drop below about 42 fps. *Fast* turns off shadows and post-processing, uses cheaper lava and sky shaders and fewer particles. Blocks are drawn as one batch per material, and collision uses a spatial grid.
+
 **Supply drops:** if you go about 9 seconds without gaining height (sooner when the lava is close), a crate holding a Builder (9 blocks) or a Rocket parachutes onto your block. For its first 6 seconds only you can grab it. Items that spawn low near the lava also lean toward climbing tools.
 
 **Every map is climbable:** each generated layout is checked with the same jump graph the bots use, and any layout without a route from the ground to the summit is re-rolled.
@@ -76,7 +80,7 @@ Blocks: **ice** is slippery, **pink** pads bounce you, **sandy** blocks crumble,
 
 ## Maps and wild rounds
 
-Spiral Spire, Sky Islands, Scaffold City, Cube Cloud, Pillar Peak and Sky Rings. Each round generates a fresh variation. With **Wild rounds** on, about half the rounds get a modifier: Low Gravity, Meteor Shower, Ice Age, Tool Frenzy or Turbo. Every so often the lava surges. Chain KOs for DOUBLE / TRIPLE KO call-outs, and the final KO plays in slow motion. Rounds end with a results card (KOs, tackles, best climb) and the winner wears a crown next round.
+Spiral Spire, Sky Islands, Scaffold City, Cube Cloud, Pillar Peak and Sky Rings, each under its own sky (sunset, violet dusk, red night, pink dawn, ash storm, teal twilight). Each round generates a fresh variation. With **Wild rounds** on, about half the rounds get a modifier: Low Gravity, Meteor Shower, Ice Age, Tool Frenzy or Turbo. Every so often the lava surges. Chain KOs for DOUBLE / TRIPLE KO call-outs, and the final KO plays in slow motion. Rounds end with a results card (KOs, tackles, best climb) and the winner wears a crown next round.
 
 ## How it's built
 

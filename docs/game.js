@@ -15,8 +15,9 @@
   const isTouch = matchMedia('(pointer:coarse)').matches;
 
   // ---------------- settings ----------------
-  const SET = Object.assign({ sens: 1, invert: false, autoCam: true, assist: true, quality: isTouch ? 'low' : 'high', music: 0.5, sfx: 0.8, color: '', hat: 'none' },
+  const SET = Object.assign({ sens: 1, invert: false, autoCam: true, assist: true, quality: 'auto', music: 0.5, sfx: 0.8, color: '', hat: 'none' },
     (() => { try { return JSON.parse(localStorage.getItem('lavaSettings')) || {}; } catch (e) { return {}; } })());
+  if (SET.qv !== 2) { SET.quality = 'auto'; SET.qv = 2; }    // everyone moves to the auto graphics setting once
   const saveSet = () => { try { localStorage.setItem('lavaSettings', JSON.stringify(SET)); } catch (e) { } };
 
   // ---------------- renderer & scene ----------------
@@ -28,21 +29,64 @@
   scene.fog = new T.FogExp2(0x2a0c10, 0.011);
   const camera = new T.PerspectiveCamera(68, 1, 0.1, 600);
   camera.rotation.order = 'YXZ';
-  function applyQuality() {
-    const hi = SET.quality === 'high';
-    renderer.setPixelRatio(Math.min(devicePixelRatio, hi ? 2 : 1.25));
-    renderer.shadowMap.enabled = hi; sun.castShadow = hi; Post.on = hi && Post.ok;
-    scene.traverse(o => { if (o.material && !Array.isArray(o.material)) o.material.needsUpdate = true; });
+  // ---- graphics tiers. 'auto' starts from a guess based on the GPU, then watches the frame rate and backs off ----
+  const TIERS = {
+    high:   { pr: 2,    shadow: 2048, soft: true,  post: true,  msaa: true,  oct: 5, seg: 220, fx: 1 },
+    medium: { pr: 1,    shadow: 1024, soft: false, post: true,  msaa: false, oct: 4, seg: 120, fx: 0.8 },
+    low:    { pr: 0.85, shadow: 0,    soft: false, post: false, msaa: false, oct: 3, seg: 64,  fx: 0.5 },
+  };
+  const TIER_ORDER = ['low', 'medium', 'high'];
+  const GPU = (() => { try { const gl = renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); return x ? String(gl.getParameter(x.UNMASKED_RENDERER_WEBGL)) : ''; } catch (e) { return ''; } })();
+  const guessTier = () => isTouch || /swiftshader|llvmpipe|software|mali|adreno|powervr|gma|hd graphics [2-5]\d{2}\b|hd graphics$/i.test(GPU) ? 'low'
+    : /intel|iris|uhd|radeon\(tm\) graphics|vega [3-8]\b/i.test(GPU) ? 'medium' : 'high';
+  let tierName = 'high', dyn = 1, fxScale = 1, appliedKey = '';
+  function applyQuality(fromAuto) {
+    if (!fromAuto) { tierName = SET.quality === 'auto' ? guessTier() : SET.quality === 'low' ? 'low' : SET.quality === 'medium' ? 'medium' : 'high'; dyn = 1; perf.reset(); }
+    const Q = TIERS[tierName]; fxScale = Q.fx;
+    renderer.setPixelRatio(Math.max(0.5, Math.min(devicePixelRatio, Q.pr) * dyn));
+    const key = tierName;
+    if (key !== appliedKey) {
+      appliedKey = key;
+      renderer.shadowMap.enabled = Q.shadow > 0; sun.castShadow = Q.shadow > 0;
+      renderer.shadowMap.type = Q.soft ? T.PCFSoftShadowMap : T.PCFShadowMap;
+      if (Q.shadow && sun.shadow.mapSize.x !== Q.shadow) { sun.shadow.mapSize.set(Q.shadow, Q.shadow); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+      Post.on = Q.post && Post.ok; Post.useMsaa(Q.msaa);
+      lavaMat.defines.OCT = Q.oct; sky.material.defines.OCT = Q.oct;
+      if (lava.geometry.parameters.widthSegments !== Q.seg) { lava.geometry.dispose(); lava.geometry = new T.PlaneGeometry(900, 900, Q.seg, Q.seg); }
+      scene.traverse(o => { if (o.material && !Array.isArray(o.material)) o.material.needsUpdate = true; });
+      for (const k in batches) batches[k].mat.needsUpdate = true;
+      document.querySelectorAll('[data-k=quality] option[value=auto]').forEach(o => o.textContent = `Auto (${{ high: 'High', medium: 'Balanced', low: 'Fast' }[tierName]} now)`);
+    }
     resize();
   }
+  // frame-time watcher: drops resolution first, then the tier, when frames get slow; creeps resolution back up when there's room
+  const perf = {
+    acc: 0, n: 0, hold: 0, good: 0,
+    reset() { this.acc = 0; this.n = 0; this.hold = 3; this.good = 0; },
+    sample(dt) {
+      if (SET.quality !== 'auto' || dt > 0.25 || document.hidden) return;
+      this.hold -= dt; if (this.hold > 0) return;
+      this.acc += dt; this.n++;
+      if (this.acc < 2) return;
+      const avg = this.acc / this.n; this.acc = 0; this.n = 0;
+      if (avg > 1 / 42) {
+        this.good = 0;
+        if (dyn > 0.72) { dyn = Math.max(0.6, dyn - 0.14); applyQuality(true); this.hold = 1.5; }
+        else if (tierName !== 'low') { tierName = TIER_ORDER[TIER_ORDER.indexOf(tierName) - 1]; dyn = 1; applyQuality(true); this.hold = 3; }
+      } else if (avg < 1 / 56 && dyn < 1) {
+        if (++this.good >= 3) { this.good = 0; dyn = Math.min(1, dyn + 0.08); applyQuality(true); this.hold = 1.5; }
+      } else this.good = 0;
+    }
+  };
 
   const sphere = (r, a = 16, b = 12) => new T.SphereGeometry(r, a, b);
-  const NOISE = 'float h3(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h3(i),h3(i+vec2(1,0)),f.x),mix(h3(i+vec2(0,1)),h3(i+vec2(1,1)),f.x),f.y);}float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n2(p);p*=2.03;a*=.5;}return v;}';
+  const NOISE = '\n#ifndef OCT\n#define OCT 5\n#endif\nfloat h3(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h3(i),h3(i+vec2(1,0)),f.x),mix(h3(i+vec2(0,1)),h3(i+vec2(1,1)),f.x),f.y);}float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<OCT;i++){v+=a*n2(p);p*=2.03;a*=.5;}return v;}';
   const sky = new T.Mesh(new T.SphereGeometry(400, 48, 24), new T.ShaderMaterial({
-    side: T.BackSide, depthWrite: false, fog: false, uniforms: { t: { value: 0 }, surge: { value: 0 } },
+    side: T.BackSide, depthWrite: false, fog: false, defines: { OCT: 5 },
+    uniforms: { t: { value: 0 }, surge: { value: 0 }, cTop: { value: new T.Color(.03, .012, .05) }, cMid: { value: new T.Color(.2, .04, .09) }, cHor: { value: new T.Color(1, .36, .1) } },
     vertexShader: 'varying vec3 vD;void main(){vD=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: 'uniform float t,surge;varying vec3 vD;' + NOISE + `void main(){float y=vD.y;
-      vec3 top=vec3(.03,.012,.05),mid=vec3(.2,.04,.09),hor=vec3(1.,.36,.1);
+    fragmentShader: 'uniform float t,surge;uniform vec3 cTop,cMid,cHor;varying vec3 vD;' + NOISE + `void main(){float y=vD.y;
+      vec3 top=cTop,mid=cMid,hor=cHor;
       vec3 c=mix(hor,mid,smoothstep(-.04,.3,y));c=mix(c,top,smoothstep(.3,.9,y));c=mix(c,vec3(.4,.07,.02),smoothstep(0.,-.3,y));
       float s=fract(sin(dot(floor(vD*320.),vec3(12.9,78.2,37.7)))*43758.5);c+=step(.9982,s)*smoothstep(.25,.7,y)*(.6+.4*sin(t*2.+s*99.));
       vec3 sd=normalize(vec3(.55,.16,-.82));float sg=max(dot(vD,sd),0.);c+=vec3(1.,.5,.2)*pow(sg,60.)*1.6+vec3(1.,.3,.1)*pow(sg,6.)*.25;
@@ -59,6 +103,7 @@
   const lavaLight = new T.PointLight(0xff5a1a, 3.2, 34, 1.4); scene.add(lavaLight);
 
   const lavaMat = new T.ShaderMaterial({
+    defines: { OCT: 5 },
     uniforms: { t: { value: 0 }, surge: { value: 0 } }, fog: false,
     vertexShader: 'uniform float t;varying vec3 vW;varying float vH;void main(){vec4 w=modelMatrix*vec4(position,1.);float h=(sin(w.x*.35+t*1.3)+sin(w.z*.28-t*1.1))*.16+sin((w.x+w.z)*.9+t*2.2)*.05;w.y+=h;vH=h;vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
     fragmentShader: 'uniform float t,surge;varying vec3 vW;varying float vH;' + NOISE + `
@@ -134,8 +179,10 @@
         const gl2 = renderer.capabilities.isWebGL2;
         const type = gl2 || renderer.extensions.get('OES_texture_half_float') ? T.HalfFloatType : T.UnsignedByteType;
         const opt = { type, minFilter: T.LinearFilter, magFilter: T.LinearFilter };
-        this.main = gl2 && T.WebGLMultisampleRenderTarget ? new T.WebGLMultisampleRenderTarget(4, 4, opt) : new T.WebGLRenderTarget(4, 4, opt);
-        if (this.main.samples !== undefined) this.main.samples = 4;
+        this.mainP = new T.WebGLRenderTarget(4, 4, opt);
+        this.mainMS = gl2 && T.WebGLMultisampleRenderTarget ? new T.WebGLMultisampleRenderTarget(4, 4, opt) : this.mainP;
+        if (this.mainMS.samples !== undefined) this.mainMS.samples = 4;
+        this.main = this.mainMS;
         const rt = () => new T.WebGLRenderTarget(4, 4, Object.assign({ depthBuffer: false }, opt));
         this.a = [rt(), rt()]; this.b = [rt(), rt()];
         this.cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.qs = new T.Scene();
@@ -158,6 +205,7 @@
         this.ok = true;
       } catch (e) { this.ok = false; }
     },
+    useMsaa(on) { if (!this.ok) return; this.main = on ? this.mainMS : this.mainP; },
     setSize(w, h) {
       if (!this.ok) return;
       const pr = renderer.getPixelRatio(), W = Math.max(4, Math.floor(w * pr)), H = Math.max(4, Math.floor(h * pr));
@@ -322,9 +370,11 @@
   const fx = [];
   function addFx(mesh, life, fn) { scene.add(mesh); fx.push({ mesh, life, l0: life, fn }); }
   function burst(x, y, z, n, color, speed, size, up = 2) {
+    n = Math.ceil(n * fxScale);
     for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, s = Math.random() * speed; sparks.spawn(x, y, z, Math.cos(a) * s, Math.random() * speed * 0.6 + up, Math.sin(a) * s, size * (0.5 + Math.random()), color, 0.4 + Math.random() * 0.5, 0.6); }
   }
   function dust(x, y, z, n, spread = 3, color = 0xd8c8c0) {
+    n = Math.ceil(n * fxScale);
     for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, s = spread * (0.5 + Math.random() * 0.5); puffs.spawn(x + Math.cos(a) * 0.3, y + 0.1, z + Math.sin(a) * 0.3, Math.cos(a) * s, 0.4 + Math.random() * 0.8, Math.sin(a) * s, 0.18 + Math.random() * 0.18, color, 0.45 + Math.random() * 0.3, -0.02); }
   }
   const torusGeo = new T.TorusGeometry(1, 0.08, 6, 32);
@@ -520,6 +570,8 @@
           case 'break': this.noise(0.25, 0.35 * v, 1800, 'bandpass'); break;
           case 'whoosh': this.noise(0.12, 0.25 * v, 2500, 'highpass'); break;
           case 'zap': this.tone(900, 120, 0.25, 'sawtooth', 0.12 * v); break;
+          case 'save': this.noise(0.6, 0.6 * v, 700, 'bandpass'); [330, 494, 659, 988].forEach((f, i) => this.tone(f, f * 1.5, 0.18, 'triangle', 0.12 * v, i * 0.05)); break;
+          case 'mantle': this.tone(300, 520, 0.09, 'triangle', 0.09 * v); this.noise(0.06, 0.15 * v, 900); break;
           case 'rocket': this.noise(0.5, 0.5 * v, 900, 'bandpass'); this.tone(120, 520, 0.35, 'sawtooth', 0.07 * v); break;
           case 'drop': this.tone(1200, 500, 0.5, 'sine', 0.08 * v); this.tone(600, 600, 0.12, 'triangle', 0.1 * v, 0.5); this.tone(900, 900, 0.16, 'triangle', 0.1 * v, 0.62); break;
           case 'streak': [392, 523, 659, 880].forEach((f, i) => this.tone(f, f * 1.02, 0.14, 'square', 0.07 * v, i * 0.06)); break;
@@ -654,7 +706,7 @@
           if (!p) { p = { id: a[0], name: 'Player', color: '#ffffff', kills: 0, wins: 0, rx: a[1], ry: a[2], rz: a[3] }; this.pm.set(a[0], p); }
           const f = a[9];
           Object.assign(p, { sx: a[1], sy: a[2], sz: a[3], vx: a[4], vy: a[5], vz: a[6], syaw: a[7], pitch: a[8], flags: f, alive: !!(f & 1), ghost: !!(f & 16), inRound: !!(f & 4),
-            tool: S.TOOL_IDX[a[10]] || null, uses: a[11], boots: a[12], hitN: a[13], dashCd: a[14], st: now });
+            tool: S.TOOL_IDX[a[10]] || null, uses: a[11], boots: a[12], hitN: a[13], dashCd: a[14], saves: a[15] | 0, st: now });
           if (p.yaw === undefined) p.yaw = p.syaw;
           seen.add(a[0]);
         }
@@ -704,7 +756,7 @@
         localMoveFx(P, s);
       }
       const lead = Math.min(0.2, this.rtt / 2000 + 0.03);
-      const tx = s.sx + s.vx * lead, ty = s.sy + s.vy * lead, tz = s.sz + s.vz * lead;
+      const tx = s.sx + s.vx * lead, ty = s.sy + Math.max(0, s.vy) * lead, tz = s.sz + s.vz * lead;
       const err = Math.hypot(tx - P.x, ty - P.y, tz - P.z);
       if (err > 4) { P.x = tx; P.y = ty; P.z = tz; }
       else { const k = Math.min(1, dt * (P.kb > 0 ? 8 : 2.5)); P.x += (tx - P.x) * k; P.z += (tz - P.z) * k; if (err > 0.6) P.y = Math.max(P.y + (ty - P.y) * k, Math.min(P.y, s.sy)); }
@@ -723,6 +775,7 @@
     if (ev & 8) Snd.play('poundgo');
     if (ev & 16) { Snd.play('pound'); shake = Math.max(shake, 0.4); ring(x, y + 0.1, z, 0xffffff, 0.4, 3.2, 0.35); dust(x, y, z, 16, 6); }
     if (ev & 32) { Snd.play('land', 0.6); dust(x, y, z, 6, 2.5); }
+    if (ev & 64) { Snd.play('mantle', 0.8); dust(x, y, z, 4, 1.5); }
     const av = avatars.get(s.id); if (av && (ev & 32 || ev & 16)) av.land = 1;
   }
   // ---------------- transports ----------------
@@ -903,7 +956,7 @@
   function handleEvent(e) {
     const att = mode !== 'attract';
     switch (e.t) {
-      case 'round': rebuildBlocks(world.blocks); makeBeacons(world.blocks); slowT = 0; $('feed').innerHTML = ''; $('results').hidden = true; resultsT = -1; finalShown = false;
+      case 'round': rebuildBlocks(world.blocks); makeBeacons(world.blocks); slowT = 0; palIdx = world.mapIdx | 0; $('feed').innerHTML = ''; $('results').hidden = true; resultsT = -1; finalShown = false;
         for (const [, m] of itemMeshes) scene.remove(m); itemMeshes.clear();
         for (const [, m] of trapMeshes) scene.remove(m); trapMeshes.clear();
         if (att) { const md = S.MODS[world.mod] || S.MODS.none; banner(S.MAPS[world.mapIdx], world.mod && world.mod !== 'none' ? `Modifier: ${md.name} · ${md.tip}` : 'Get ready to climb'); }
@@ -971,11 +1024,25 @@
           announce(w, `${pName(e.by)} is on a roll`, '#ffc23d'); Snd.play('streak');
         }
         if (e.last && att) { slowT = 1.6; Snd.play('final'); shake = Math.max(shake, 0.6); announce('FINAL KO', '', '#ff5b14'); }
+        if (e.id === myId && att) setTimeout(() => toast(TIPS[Math.floor(Math.random() * TIPS.length)] + (mode === 'solo' ? '  ·  Press N to skip to the next round' : '')), 1800);
         if (e.id === myId && att) banner('You melted!', `${e.by ? `${verb[0].toUpperCase() + verb.slice(1)} by ${pName(e.by)}. ` : ''}You're a ghost now: fly around and click to BOO people`);
         delete lastKind[e.id];
         break;
       }
       case 'pick': { const q = posOf(e.id); if (q) ring(q.x, q.y - 0.8, q.z, TOOL_COL[e.item], 0.4, 1.4, 0.4); if (e.id === myId) { Snd.play('pick'); const t = S.TOOLS[e.item]; toast(t ? `${t.name}: ${t.tip}` : 'Jump boots: double jump for 12 s'); } break; }
+      case 'save': {
+        burst(e.x, e.y + 0.2, e.z, 50, 0xffb040, 8, 0.3, 9); ring(e.x, e.y + 0.1, e.z, 0xff8a30, 0.4, 4, 0.6); ring(e.x, e.y + 0.1, e.z, 0x6cf5d0, 0.3, 2.4, 0.5);
+        for (let i = 0; i < 12; i++) puffs.spawn(e.x + (Math.random() - 0.5), e.y + 0.3, e.z + (Math.random() - 0.5), (Math.random() - 0.5) * 3, 3 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.4, 0x3a2a2c, 1.2, -0.03);
+        Snd.play('save', e.id === myId ? 1 : vol(e.x, e.y, e.z));
+        const av = avatars.get(e.id); if (av) { av.rocketT = 0.7; av.spin = 1; }
+        if (e.id === myId) {
+          shake = Math.max(shake, 0.5); fovKick = 1.4;
+          if (att) announce('LAVA BOUNCE!', 'That was your one free save this round', '#6cf5d0');
+          if (mode === 'online' && net && net.pred) { const P = net.pred; Object.assign(P, { x: e.x, y: e.y + S.PH + 0.05, z: e.z, vx: e.vx, vy: e.vy, vz: e.vz, kb: e.kb, saveT: e.st, cut: true, ground: null, pound: false, dive: false, dashT: 0, airDash: false, dbl: true }); }
+        } else if (att) textPop(e.x, e.y + 2.5, e.z, 'SAVED!', '#6cf5d0', 1.1);
+        break;
+      }
+      case 'mantle': { if (mode === 'online' && e.id === myId) break; const q = posOf(e.id); if (q && (e.id === myId || vol(q.x, q.y, q.z) > 0.5)) { Snd.play('mantle', e.id === myId ? 0.8 : 0.3); dust(q.x, q.y - S.PH, q.z, 4, 1.5); } const av = avatars.get(e.id); if (av) av.land = 0.6; break; }
       case 'drop': {
         const mine = e.id === myId;
         if (att) {
@@ -1021,6 +1088,23 @@
   }
   const colorOf = id => { const p = findP(id); return p ? p.color : '#fff'; };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // each map gets its own sky: sunset, violet dusk, red night, pink dawn, ash storm, teal twilight
+  const PAL = [
+    { top: [.03, .012, .05], mid: [.2, .04, .09], hor: [1, .36, .1], fog: 0x2a0c10, sun: 0xffeedd, hemi: 0xffd8c0 },
+    { top: [.02, .01, .09], mid: [.2, .05, .25], hor: [1, .45, .38], fog: 0x26102c, sun: 0xffdcea, hemi: 0xe8d0ff },
+    { top: [.004, .004, .02], mid: [.07, .02, .07], hor: [.85, .2, .07], fog: 0x170710, sun: 0xffc8a0, hemi: 0xffb8a0 },
+    { top: [.07, .05, .16], mid: [.42, .14, .3], hor: [1, .6, .4], fog: 0x361624, sun: 0xfff0e8, hemi: 0xffe0f0 },
+    { top: [.05, .02, .02], mid: [.28, .06, .03], hor: [.95, .28, .06], fog: 0x2e0c06, sun: 0xffe0c0, hemi: 0xffc8a8 },
+    { top: [.01, .03, .08], mid: [.08, .08, .22], hor: [1, .42, .3], fog: 0x161228, sun: 0xe8f0ff, hemi: 0xd0e0ff },
+  ];
+  const palNow = { top: new T.Color(), mid: new T.Color(), hor: new T.Color(), fog: new T.Color(0x2a0c10), sun: new T.Color(0xffeedd), hemi: new T.Color(0xffd8c0) };
+  let palIdx = 0;
+  const _pc = new T.Color();
+  function updatePalette(dt) {
+    const P = PAL[palIdx] || PAL[0], k = Math.min(1, dt * 1.5), U = sky.material.uniforms;
+    U.cTop.value.lerp(_pc.setRGB(...P.top), k); U.cMid.value.lerp(_pc.setRGB(...P.mid), k); U.cHor.value.lerp(_pc.setRGB(...P.hor), k);
+    scene.fog.color.lerp(_pc.set(P.fog), k); sun.color.lerp(_pc.set(P.sun), k); hemi.color.lerp(_pc.set(P.hemi), k);
+  }
   // summit beacons: tall light shafts over the gold blocks, so you always know where "up" ends
   const beacons = [];
   const beaconMat = new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, uniforms: { t: { value: 0 } },
@@ -1038,6 +1122,10 @@
     a.innerHTML = `<b style="color:${color}">${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}`;
     a.classList.remove('go'); void a.offsetWidth; a.classList.add('go');
   }
+  const TIPS = ['Tip: Shift in mid-air is a dive. It covers big gaps', 'Tip: hold Space for a high jump, tap it for a short hop',
+    'Tip: stuck? Wait a few seconds and a supply crate parachutes down to you', 'Tip: you get one free lava bounce per round',
+    'Tip: grab a ledge with your belly and you pull yourself up', 'Tip: C ground-pounds. Land on someone to bonk them off',
+    'Tip: dash into people to tackle them', 'Tip: gold beams mark the summit', 'Tip: a Rocket works mid-air. Save it for a bad fall'];
   function feed(html) {
     const d = document.createElement('div'); d.innerHTML = html; const f = $('feed'); f.prepend(d);
     while (f.children.length > 5) f.lastChild.remove();
@@ -1060,6 +1148,7 @@
     if (/^Digit[1-4]$/.test(e.code) && !e.repeat) emoteLatch = +e.code.slice(5);
     if (e.code === 'Tab') $('scores').hidden = false;
     if (e.code === 'KeyM') toggleMute();
+    if (e.code === 'KeyN' && !e.repeat) skipRound();
     if (e.code === 'Escape' && !locked) togglePause();
   });
   addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'KeyF') useHeld = false; if (e.code === 'Tab') $('scores').hidden = true; });
@@ -1182,7 +1271,7 @@
     init() {
       try {
         this.cv = $('prev'); this.r = new T.WebGLRenderer({ canvas: this.cv, antialias: true, alpha: true });
-        this.r.outputEncoding = T.sRGBEncoding; this.r.setPixelRatio(Math.min(devicePixelRatio, 2));
+        this.r.outputEncoding = T.sRGBEncoding; this.r.setPixelRatio(Math.min(devicePixelRatio, 1.5));
         this.sc = new T.Scene(); this.cam = new T.PerspectiveCamera(32, 1, 0.1, 50); this.cam.position.set(0, 1.0, 4.6); this.cam.lookAt(0, 0.15, 0);
         this.sc.add(new T.HemisphereLight(0xffe6d0, 0x7a1e08, 0.9));
         const d = new T.DirectionalLight(0xffffff, 0.9); d.position.set(-2, 4, 3); this.sc.add(d);
@@ -1251,7 +1340,9 @@
   const fwd = (y, p) => new T.Vector3(-Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p));
   let camActualDist = camDist;
   const ASSIST_R = { punch: 3.2, hammer: 3.8, blaster: 13, swap: 28, bomb: 14 };
-  function aim() {
+  let frameNo = 0, aimFrame = -1, aimVal = null;
+  function aim() { if (aimFrame !== frameNo || !aimVal) { aimVal = aimRaw(); aimFrame = frameNo; } return aimVal; }    // one raycast per frame, not per sim step
+  function aimRaw() {
     const p = me(); if (!p) return { yaw: camYaw, pitch: camPitch };
     const f = fwd(camYaw, camPitch), o = camera.position.clone().addScaledVector(f, camActualDist);
     const h = S.raycast(world.blocks, o.x, o.y, o.z, f.x, f.y, f.z, 80);
@@ -1493,6 +1584,8 @@
 
   // ---------------- HUD ----------------
   let hudT = 0, lastAliveN = 0;
+  function skipRound() { if (mode === 'solo' && sim && sim.phase === 'play') { const m = me(); if (m && !m.alive) sim.skipRound(); } }
+  $('bSkip').onclick = () => { skipRound(); canvas.focus && canvas.focus(); };
   function updateHud(dt) {
     bannerT -= dt; if (bannerT <= 0) $('banner').style.opacity = '0';
     toastT -= dt; if (toastT <= 0) $('toast').style.opacity = '0';
@@ -1519,6 +1612,9 @@
     const md = world.mod && world.mod !== 'none' ? S.MODS[world.mod] : null;
     $('hMod').hidden = !md; if (md) $('hMod').textContent = md.name;
     $('hAlive').textContent = `${alive.length} of ${part.length} still climbing`;
+    const sv = m && mf.alive && ph === 'play' ? (m.saves | 0) : -1;
+    $('hSave').hidden = sv < 0; if (sv >= 0) { $('hSave').textContent = sv > 0 ? 'Lava bounce ready' : 'Lava bounce used'; $('hSave').classList.toggle('used', sv <= 0); }
+    $('bSkip').hidden = !(mode === 'solo' && ph === 'play' && m && !mf.alive);
     $('hLava').textContent = m && mf.alive ? `${Math.max(0, (m.ry ?? m.y) - 0.9 - world.lava).toFixed(1)} m above the lava` : m && mf.ghost ? 'Ghost · fly with WASD, Space/C · click to BOO' : spectating() ? 'Spectating · click to switch' : '';
     // tool
     const tool = m && mf.alive ? m.tool : null;
@@ -1597,8 +1693,9 @@
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    perf.sample(dt); frameNo++;
     slowT = Math.max(0, slowT - dt); timeScale += ((slowT > 0.35 ? 0.28 : 1) - timeScale) * Math.min(1, dt * (slowT > 0.35 ? 12 : 3));
-    beaconMat.uniforms.t.value = now / 1000;
+    beaconMat.uniforms.t.value = now / 1000; updatePalette(dt);
     for (const b of beacons) { const bb = b.userData.b; b.visible = !bb.dead && (world && world.lava < bb.y + 2); }
     const paused = mode === 'solo' && (!$('pause').hidden || !$('setOv').hidden);
     let alpha = 1;

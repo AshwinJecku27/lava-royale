@@ -215,12 +215,37 @@
   function liftY(b, t) { return b.y0 + b.amp * (0.5 - 0.5 * Math.cos(t / b.per * 6.2832 + b.ph)); }
 
   // ---------- player movement (shared by the simulation and client-side prediction) ----------
-  const ENV0 = { g: 1, sp: 1, ice: false };
+  const ENV0 = { g: 1, sp: 1, ice: false }, NEAR = [];
+  // Uniform 2D grid over the blocks: each block sits in every cell its (padded) footprint touches, so a player
+  // only needs to look at the one cell it stands in. Rebuilt whenever the block list changes.
+  const GC = 4, GPAD = 1.6, GOFF = 64, GN = 32, EMPTY = [];
+  function gridCell(blocks, x, z) {
+    const key = blocks.length + ':' + (blocks.length ? blocks[blocks.length - 1].id : 0);
+    let g = blocks._grid;
+    if (!g || blocks._gk !== key) {
+      g = new Array(GN * GN);
+      for (const b of blocks) {
+        if (b.dead) continue;
+        const x0 = Math.max(0, Math.floor((b.x - b.hx - GPAD + GOFF) / GC)), x1 = Math.min(GN - 1, Math.floor((b.x + b.hx + GPAD + GOFF) / GC));
+        const z0 = Math.max(0, Math.floor((b.z - b.hz - GPAD + GOFF) / GC)), z1 = Math.min(GN - 1, Math.floor((b.z + b.hz + GPAD + GOFF) / GC));
+        for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) (g[i * GN + j] || (g[i * GN + j] = [])).push(b);
+      }
+      Object.defineProperty(blocks, '_grid', { value: g, writable: true, configurable: true });
+      Object.defineProperty(blocks, '_gk', { value: key, writable: true, configurable: true });
+    }
+    const i = Math.floor((x + GOFF) / GC), j = Math.floor((z + GOFF) / GC);
+    if (i < 0 || j < 0 || i >= GN || j >= GN) return EMPTY;
+    return g[i * GN + j] || EMPTY;
+  }
   function resolveAxis(p, blocks, axis, g) {
     for (const b of blocks) {
       if (b.dead || !overlap(p, b)) continue;
       const rise = b.y + b.hy - (p.y - PH);
       if (rise > 0 && (g ? rise <= STEP : rise <= 0.45 && p.vy < 6)) { p.y = b.y + b.hy + PH + 0.001; continue; }
+      // ledge mantle: caught a ledge with your belly? pull yourself up instead of sliding down the wall
+      if (rise > 0 && !g && !p.bot && rise <= 0.95 && p.vy < 4 && !p.pound && roomAt(p, b.y + b.hy + PH + 0.001, blocks, b)) {
+        p.y = b.y + b.hy + PH + 0.001; p.vy = Math.max(p.vy, 0); p.ev |= 64; continue;
+      }
       if (axis === 0) {
         const dir = p.vx > 0 ? -1 : p.vx < 0 ? 1 : (p.x < b.x ? -1 : 1);
         p.x = b.x + dir * (b.hx + PW + 1e-4); p.vx = 0;
@@ -229,6 +254,10 @@
         p.z = b.z + dir * (b.hz + PW + 1e-4); p.vz = 0;
       }
     }
+  }
+  function roomAt(p, y, blocks, skip) {
+    for (const c of blocks) if (c !== skip && !c.dead && Math.abs(p.x - c.x) < PW + c.hx && Math.abs(p.z - c.z) < PW + c.hz && Math.abs(y - c.y) < PH + c.hy - 0.002) return false;
+    return true;
   }
   // Moves one player one step. Handles run, coyote time, jump buffer, variable jump height, dash, dive, ground pound and slips.
   function movePlayer(p, dt, blocks, env) {
@@ -241,7 +270,7 @@
     const g = p.ground && !p.ground.dead ? p.ground : null;
     p.ev = 0;                                   // bit flags: 1 jump, 2 dash, 4 dive, 8 pound start, 16 pound land, 32 land
     p.dashT = (p.dashT || 0) - dt; p.dashCd = (p.dashCd || 0) - dt; p.slipT = (p.slipT || 0) - dt; p.slideT = (p.slideT || 0) - dt;
-    if (g) { p.coy = 0.1; p.airDash = false; } else p.coy = (p.coy || 0) - dt;
+    if (g) { p.coy = 0.13; p.airDash = false; } else p.coy = (p.coy || 0) - dt;
     // acceleration toward the wished velocity
     let k;
     if (p.slipT > 0) k = 0.6;
@@ -249,6 +278,7 @@
     else if (g) k = (g.t === 'ice' || env.ice) ? 3.5 : p.slideT > 0 ? 3 : (l > 0.05 ? 16 : 22);
     else k = p.dive ? 1.4 : 9;
     if (p.kb > 0) k = Math.min(k, g ? 2.5 : 0.5);
+    if (p.saveT > 0) { p.saveT -= dt; if (!g) k = 0; else p.saveT = 0; }
     const a = Math.min(1, k * dt); p.vx += (wx - p.vx) * a; p.vz += (wz - p.vz) * a;
     // dash on the ground, dive in the air
     const dashPress = i.dash && !p.dashHeld; p.dashHeld = !!i.dash;
@@ -264,7 +294,7 @@
     if (poundPress && !g && !p.pound && p.coy <= 0) { p.pound = true; p.poundHang = 0.12; p.vx *= 0.1; p.vz *= 0.1; p.vy = 0; p.dive = false; p.ev |= 8; }
     // jumping: buffered presses, coyote time, double jump with boots, short hops when released early
     const jumpPress = i.jump && !p.jumpHeld;
-    if (jumpPress) p.jbuf = 0.13; else p.jbuf = (p.jbuf || 0) - dt;
+    if (jumpPress) p.jbuf = 0.16; else p.jbuf = (p.jbuf || 0) - dt;
     if ((i.jump || p.jbuf > 0) && (g || p.coy > 0) && !p.pound && p.slipT <= 0) {
       p.vy = JUMP * (p.boots > 0 ? 1.3 : 1); p.dbl = p.boots > 0; p.coy = 0; p.jbuf = 0; p.cut = false; p.ev |= 1; g && (p.ground = null);
     } else if (jumpPress && !g && p.dbl && !p.pound) { p.vy = JUMP * 1.05; p.dbl = false; p.cut = false; p.ev |= 1; }
@@ -275,6 +305,15 @@
     else p.vy -= GRAV * env.g * (p.vy < 0 && !p.dive ? 1.15 : 1) * dt;
     if (p.vy < -45) p.vy = -45;
     // collide axis by axis
+    // broad phase: only blocks this step could touch (keeps old laptops fast on 700-block maps)
+    const near = NEAR; near.length = 0;
+    const rx = PW + Math.abs(p.vx * dt) + 0.6, ry = PH + Math.abs(p.vy * dt) + 1.2, rz = PW + Math.abs(p.vz * dt) + 0.6;
+    const cell = gridCell(blocks, p.x, p.z);
+    for (let k = 0, n = cell.length; k < n; k++) {
+      const b = cell[k];
+      if (!b.dead && Math.abs(p.x - b.x) < rx + b.hx && Math.abs(p.z - b.z) < rz + b.hz && Math.abs(p.y - b.y) < ry + b.hy) near.push(b);
+    }
+    blocks = near;
     p.x += p.vx * dt; resolveAxis(p, blocks, 0, g);
     p.z += p.vz * dt; resolveAxis(p, blocks, 2, g);
     const fall = p.vy;
@@ -283,7 +322,17 @@
     for (const b of blocks) {
       if (b.dead || !overlap(p, b)) continue;
       if (p.vy <= 0) { const ty = b.y + b.hy + PH; if (ty > landY) { landY = ty; land = b; } }
-      else { const c = b.y - b.hy - PH - 1e-4; if (c < ceil) { ceil = c; hitC = true; } }
+      else {
+        // corner correction: clipping the very edge of a block with your head slides you past it
+        const ox = PW + b.hx - Math.abs(p.x - b.x), oz = PW + b.hz - Math.abs(p.z - b.z);
+        if (!p.bot && Math.min(ox, oz) < 0.24) {
+          const nx = ox < oz ? p.x + Math.sign(p.x - b.x || 1) * (ox + 0.002) : p.x, nz = ox < oz ? p.z : p.z + Math.sign(p.z - b.z || 1) * (oz + 0.002);
+          const ox0 = p.x, oz0 = p.z; p.x = nx; p.z = nz;
+          if (roomAt(p, p.y, blocks, null)) continue;
+          p.x = ox0; p.z = oz0;
+        }
+        const c = b.y - b.hy - PH - 1e-4; if (c < ceil) { ceil = c; hitC = true; }
+      }
     }
     if (land) {
       p.y = landY; p.stand = land;
@@ -501,7 +550,7 @@
   class Sim {
     constructor(o) {
       o = o || {};
-      this.players = []; this.blocks = []; this.items = []; this.proj = []; this.traps = []; this.events = [];
+      this.players = []; this.blocks = []; this.bmap = new Map(); this.items = []; this.proj = []; this.traps = []; this.events = [];
       this.phase = 'wait'; this.timer = 0; this.lava = -2; this.mapIdx = 0; this.seed = 1; this.mod = 'none';
       this.time = 0; this.roundTime = 0; this.liftT = 0; this.nid = 1; this.bid = 1; this.itemT = 0; this.meteorT = 0; this.surgeT = 30; this.surge = 0;
       this.botTarget = o.bots == null ? 7 : o.bots; this.mapChoice = o.map == null ? -1 : o.map; this.modChoice = o.mods === false ? 'none' : 'auto';
@@ -538,7 +587,7 @@
       }
       p.yaw = Math.atan2(p.x, p.z); p.input.yaw = p.yaw;
       Object.assign(p, { vx: 0, vy: 0, vz: 0, alive: true, ghost: false, inRound: true, tool: null, uses: 0, boots: 0, kb: 0, lastHit: 0, cd: 0, ground: null, brain: null,
-        dbl: false, place: 0, dashT: 0, dashCd: 0, dive: false, pound: false, slipT: 0, rs: { ko: 0, tk: 0, bh: 0 }, bestY: p.y, bestT: 0, dropCd: 0, streak: 0, streakT: -99 });
+        dbl: false, place: 0, dashT: 0, dashCd: 0, dive: false, pound: false, slipT: 0, rs: { ko: 0, tk: 0, bh: 0 }, bestY: p.y, bestT: 0, dropCd: 0, streak: 0, streakT: -99, saves: 1 });
       if (this.mod === 'frenzy') { const t = TOOL_IDX[1 + Math.floor(Math.random() * (TOOL_IDX.length - 1))]; p.tool = t; p.uses = TOOLS[t].uses; }
     }
     startRound() {
@@ -555,7 +604,7 @@
         m = genMap(this.mapIdx, this.seed);
         if (climbable(m.blocks, m.top).ok) break;
       }
-      this.blocks = m.blocks; this.bid = m.nextId; this.top = m.top;
+      this.blocks = m.blocks; this.bid = m.nextId; this.top = m.top; this.bmap = new Map(m.blocks.map(b => [b.id, b]));
       this.items = []; this.proj = []; this.traps = []; this.lava = -4; this.phase = 'countdown'; this.timer = 4.5;
       this.roundTime = 0; this.liftT = 0; this.winner = 0; this.itemT = 3; this.meteorT = 6; this.surgeT = 28 + Math.random() * 10; this.surge = 0;
       const humans = this.players.filter(p => !p.bot).length;
@@ -609,12 +658,13 @@
       for (const tr of this.traps) if (tr.bid === b.id) tr.dead = true;
     }
     addBlock(nb) {
-      nb.id = this.bid++; this.blocks.push(nb);
+      nb.id = this.bid++; this.blocks.push(nb); this.bmap.set(nb.id, nb);
       if (this.nav) navAdd(this.nav, nb, this.blocks);
       this.emit({ t: 'add', b: Object.assign({}, nb) });
     }
     knock(q, vx, vz, vy, by, kind) {
-      q.vx = vx; q.vz = vz; q.vy = vy; q.ground = null; q.kb = 0.5; q.dive = false; q.pound = false; q.dashT = 0;
+      const juggle = this.time - (q.knockT || -9) < 0.7 ? 0.65 : 1; q.knockT = this.time;    // no getting juggled into the lava by back-to-back hits
+      q.vx = vx * juggle; q.vz = vz * juggle; q.vy = vy; q.ground = null; q.kb = 0.5; q.dive = false; q.pound = false; q.dashT = 0;
       if (by && by !== q) { q.lastHit = by.id; q.lastHitT = this.time; }
       q.hitN++;
       this.emit({ t: 'hit', id: q.id, by: by ? by.id : 0, k: kind || '', x: R3(q.x), y: R3(q.y), z: R3(q.z) });
@@ -799,6 +849,7 @@
         if (p.ev & 4) this.emit({ t: 'dive', id: p.id });
         if (p.ev & 8) this.emit({ t: 'poundgo', id: p.id });
         if (p.ev & 32) this.emit({ t: 'land', id: p.id, x: R3(p.x), y: R3(p.y - PH), z: R3(p.z) });
+        if (p.ev & 64) this.emit({ t: 'mantle', id: p.id });
         if (p.ev & 16) this.pounded(p);
         if (p.bounced) this.emit({ t: 'bounce', id: p.id });
         if (p.boots > 0) p.boots -= dt; if (p.kb > 0) p.kb -= dt; p.cd -= dt; p.emoteCd -= dt;
@@ -867,7 +918,7 @@
       for (const b of this.blocks) if (b.ct !== undefined && !b.dead) { b.ct -= dt; if (b.ct <= 0) this.removeBlock(b); }
       // items
       for (const it of this.items) {
-        const b = this.blocks.find(q => q.id === it.bid);
+        const b = this.bmap.get(it.bid);
         if (it.fall) {
           if (b && !b.dead) it.ty = b.y + b.hy + 0.7;
           it.y = Math.max(it.ty, it.y - 5 * dt);
@@ -883,17 +934,58 @@
       }
       this.items = this.items.filter(i => !i.dead);
       if (this._dirty) { this.blocks = this.blocks.filter(b => !b.dead); this._dirty = false; }
-      for (const p of this.players) if (p.alive && (p.y - PH < this.lava || p.y < -60)) this.kill(p);
+      for (const p of this.players) {
+        if (!p.alive) continue;
+        if (p.y - PH < this.lava && p.y > -60 && this.phase === 'play' && p.saves > 0) this.lavaSave(p);
+        else if (p.y - PH < this.lava || p.y < -60) this.kill(p);
+      }
       if (this.phase === 'play') {
         const part = this.players.filter(p => p.inRound), alive = part.filter(p => p.alive);
-        if ((part.length > 1 && alive.length <= 1) || alive.length === 0) {
-          this.phase = 'end'; this.timer = 8;
-          const w = alive[0] || null; if (w) { w.wins++; w.place = 1; }
-          this.winner = w ? w.id : 0; this.lastWinner = this.winner;
-          for (const p of this.players) p.ghost = false;
-          this.emit({ t: 'end', winner: this.winner }); this.emit({ t: 'roster' });
-        }
+        if ((part.length > 1 && alive.length <= 1) || alive.length === 0) this.endRound(alive[0] || null);
       }
+    }
+    endRound(w) {
+      this.phase = 'end'; this.timer = 8;
+      if (w) { w.wins++; w.place = 1; }
+      this.winner = w ? w.id : 0; this.lastWinner = this.winner;
+      for (const p of this.players) p.ghost = false;
+      this.emit({ t: 'end', winner: this.winner }); this.emit({ t: 'roster' });
+    }
+    // solo: once you're out, skip the rest of the round (highest climber still alive takes it)
+    skipRound() {
+      if (this.phase !== 'play') return;
+      const alive = this.players.filter(p => p.alive && p.inRound).sort((a, b) => b.y - a.y);
+      alive.slice(1).forEach((p, i) => { p.place = i + 2; });
+      this.endRound(alive[0] || null);
+    }
+    // the first lava dip each round is forgiven: you're flung back toward the nearest safe block
+    lavaSave(p) {
+      p.saves--;
+      const feet = this.lava, cands = [];
+      for (const b of this.blocks) {
+        if (b.dead || b.amp || b.cov || b.t === 'bounce' || b.t === 'crumble') continue;
+        const top = b.y + b.hy; if (top < feet + 1.5 || top > feet + 10) continue;
+        cands.push({ b, d: Math.hypot(b.x - p.x, b.z - p.z) });
+      }
+      cands.sort((a, b) => a.d - b.d);
+      const y0 = feet + PH + 0.05; let pick = null;
+      // test-fly a few arcs and take the first that really lands on something above the lava
+      for (const c of cands.slice(0, 14)) {
+        const b = c.b, dh = b.y + b.hy - feet, vy = clamp(Math.sqrt(60 * (dh + 2.2)), 17, 26), ap = vy * vy / 60, T = vy / 30 + Math.sqrt(Math.max(0.1, 2 * (ap - dh) / 34.5));
+        for (const sc of [1, 0.85, 1.15]) {
+          const dx = b.x - p.x, dz = b.z - p.z, d = c.d || 1, v = Math.min(13, d / T * sc);
+          const q = { x: p.x, y: y0, z: p.z, vx: dx / d * v, vy, vz: dz / d * v, yaw: 0, pitch: 0, input: {}, bot: true, kb: 0, saveT: 3, boots: 0 };
+          let hit = null;
+          for (let t = 0; t < 150; t++) { movePlayer(q, 1 / 60, this.blocks); if (q.ground) { hit = q.ground; break; } if (q.y < feet) break; }
+          if (hit && hit.y + hit.hy > feet + 1.2 && hit.t !== 'crumble') { pick = { vx: dx / d * v, vz: dz / d * v, T, vy }; break; }
+        }
+        if (pick) break;
+      }
+      p.y = y0; p.vy = pick ? pick.vy : 19; p.cut = true; p.ground = null; p.pound = p.dive = false; p.dashT = 0; p.airDash = false; p.dbl = true; p.slipT = 0;
+      if (pick) { p.vx = pick.vx; p.vz = pick.vz; p.saveT = pick.T + 1; p.kb = 0; }
+      else { p.vx = p.vz = 0; p.kb = 0.6; p.saveT = 0; }
+      p.bestT = this.roundTime;
+      this.emit({ t: 'save', id: p.id, x: R3(p.x), y: R3(feet), z: R3(p.z), vx: R3(p.vx), vy: R3(p.vy), vz: R3(p.vz), kb: R3(p.kb), st: R3(p.saveT) });
     }
     pounded(p) {
       const b = p.landBlock;
@@ -912,7 +1004,7 @@
         phase: this.phase, timer: r2(this.timer), lava: r2(this.lava), map: this.mapIdx, top: this.top, winner: this.winner, lw: this.lastWinner, mod: this.mod, surge: this.surge > 0 ? 1 : 0, lt: r2(this.liftT),
         p: this.players.map(p => [p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vy), r2(p.vz), r2(p.yaw), r2(p.pitch),
           (p.alive ? 1 : 0) | (p.ground ? 2 : 0) | (p.inRound ? 4 : 0) | (p.kb > 0 ? 8 : 0) | (p.ghost ? 16 : 0) | (p.dashT > 0 ? 32 : 0) | (p.dive ? 64 : 0) | (p.pound ? 128 : 0) | (p.slipT > 0 ? 256 : 0),
-          TOOL_IDX.indexOf(p.tool), p.uses, r2(Math.max(0, p.boots)), p.hitN, r2(Math.max(0, p.dashCd || 0))]),
+          TOOL_IDX.indexOf(p.tool), p.uses, r2(Math.max(0, p.boots)), p.hitN, r2(Math.max(0, p.dashCd || 0)), p.saves | 0]),
         i: this.items.map(i => [i.id, ITEMS.indexOf(i.t), r2(i.x), r2(i.y), r2(i.z), i.fall ? 1 : 0]),
         b: this.proj.map(b => [b.id, r2(b.x), r2(b.y), r2(b.z), b.k === 'meteor' ? 1 : 0]),
         tr: this.traps.map(t => [t.id, t.x, t.y, t.z]),
