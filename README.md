@@ -3,6 +3,7 @@
 A 3D "floor is lava" battle royale. Lava rises from below while everyone climbs a tall map of floating blocks. Grab tools to break floors and knock rivals off. The last player still above the lava wins.
 
 **Play now: https://ashwinjecku27.github.io/lava-royale/** (nothing to install).
+Relay server for blocked networks: https://lava-royale.onrender.com (also plays the full game, including the always-on arena).
 
 - **Solo:** play against bots (3–11). Pick a colour and a hat first.
 - **Rooms:** press **Host a room** to get a room code and an invite link. Friends join by opening the link, typing the code, or picking your room from the **Public rooms** list. Bots fill the empty spots, and up to 12 people can play in one room.

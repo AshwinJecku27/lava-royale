@@ -5,4 +5,4 @@
 // When it's set, rooms also work on networks that block direct peer-to-peer connections (school or office Wi-Fi):
 // game traffic falls back to a relay on that server over ordinary HTTPS. Players can also paste an address under
 // Settings → Relay server, or open the game with ?server=https://… in the link.
-window.LAVA_SERVER = window.LAVA_SERVER || '';
+window.LAVA_SERVER = window.LAVA_SERVER || 'https://lava-royale.onrender.com';
